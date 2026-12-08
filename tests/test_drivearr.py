@@ -90,9 +90,13 @@ def test_password_hashing_and_legacy_db_path_migration(tmp_path: Path) -> None:
     conn.execute(
         """
         INSERT INTO rotations (media_type, title, folder_name, remote_path, local_path, jellyfin_path, imported_at, status, updated_at)
-        VALUES ('movie', 'The Shining', 'The Shining (1980)', 'gdrive:Media/Movies/The Shining (1980)',
-                '/old/library/movies/The Shining (1980)', '/data/library/movies/The Shining (1980)',
-                '2026-01-01T00:00:00Z', 'active', '2026-01-01T00:00:00Z');
+        VALUES
+            ('movie', 'The Shining', 'The Shining (1980)', 'gdrive:Media/Movies/The Shining (1980)',
+             '/old/library/movies/The Shining (1980)', '/data/library/movies/The Shining (1980)',
+             '2026-01-01T00:00:00Z', 'active', '2026-01-01T00:00:00Z'),
+            ('tv', 'Andor', 'Andor', 'gdrive:Media/Shows/Andor',
+             '/media/old/library/tv/Andor', '/data/library/tv/Andor',
+             '2026-01-01T00:00:00Z', 'active', '2026-01-01T00:00:00Z');
         """
     )
     conn.commit()
@@ -106,11 +110,14 @@ def test_password_hashing_and_legacy_db_path_migration(tmp_path: Path) -> None:
     db = Database(target_db_path)
     try:
         remapped = db.migrate_library_paths_if_needed(Path("/media"))
-        assert remapped == 1
+        assert remapped == 2
         assert (tmp_path / "drivearr.db.pre-path-migration.bak").is_file()
-        rows = db.list_rotations()
-        assert len(rows) == 1
-        assert rows[0]["local_path"] == "/media/movies/The Shining (1980)"
+        rows = {r["title"]: r["local_path"] for r in db.list_rotations()}
+        assert rows == {
+            "The Shining": "/media/movies/The Shining (1980)",
+            "Andor": "/media/tv/Andor",
+        }
+        assert db.migrate_library_paths_if_needed(Path("/media")) == 0
     finally:
         db.close()
 

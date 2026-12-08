@@ -228,7 +228,7 @@ class Database:
             if not path_val:
                 return None
             norm = path_val.replace("\\", "/")
-            if norm.startswith(f"{clean_root}/"):
+            if norm.startswith(f"{clean_root}/movies/") or norm.startswith(f"{clean_root}/tv/"):
                 return None
             for sub in ("/movies/", "/tv/"):
                 idx = norm.rfind(sub)
