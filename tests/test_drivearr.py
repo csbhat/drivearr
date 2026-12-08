@@ -91,10 +91,10 @@ def test_password_hashing_and_legacy_db_path_migration(tmp_path: Path) -> None:
         """
         INSERT INTO rotations (media_type, title, folder_name, remote_path, local_path, jellyfin_path, imported_at, status, updated_at)
         VALUES
-            ('movie', 'The Shining', 'The Shining (1980)', 'gdrive:Media/Movies/The Shining (1980)',
+            ('movie', 'The Shining', 'The Shining (1980)', 'remote_a:Media/Movies/The Shining (1980)',
              '/old/library/movies/The Shining (1980)', '/data/library/movies/The Shining (1980)',
              '2026-01-01T00:00:00Z', 'active', '2026-01-01T00:00:00Z'),
-            ('tv', 'Andor', 'Andor', 'gdrive:Media/Shows/Andor',
+            ('tv', 'Andor', 'Andor', 'remote_a:Media/Shows/Andor',
              '/media/old/library/tv/Andor', '/data/library/tv/Andor',
              '2026-01-01T00:00:00Z', 'active', '2026-01-01T00:00:00Z');
         """
@@ -234,14 +234,14 @@ def test_rclone_list_remote_dirs_and_subpath_persistence(tmp_path: Path, monkeyp
     (media_dir / "tv").mkdir(parents=True)
     rclone_dir = cfg_dir / "rclone"
     rclone_dir.mkdir(parents=True)
-    (rclone_dir / "rclone.conf").write_text("[gdrive]\ntype = drive\n[onedrive]\ntype = onedrive\n", encoding="utf-8")
+    (rclone_dir / "rclone.conf").write_text("[remote_a]\ntype = drive\n[remote_b]\ntype = s3\n", encoding="utf-8")
 
     monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
     monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
     monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
     monkeypatch.setenv("RCLONE_CONFIG", str(rclone_dir / "rclone.conf"))
     monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
-    monkeypatch.setenv("RCLONE_REMOTE", "gdrive:Entertainment")
+    monkeypatch.setenv("RCLONE_REMOTE", "remote_a:Media")
     monkeypatch.setenv("ADMIN_PASSWORD", "")
 
     import app.main as main_mod
@@ -257,12 +257,12 @@ def test_rclone_list_remote_dirs_and_subpath_persistence(tmp_path: Path, monkeyp
     main_mod.poster_service.db = test_db
     main_mod.rotator.db = test_db
 
-    async def fake_run(cmd: str, *args: str) -> tuple[int, str, str]:
+    async def fake_run(cmd: str, *args: str, **kwargs) -> tuple[int, str, str]:
         if cmd == "listremotes":
-            return 0, "gdrive:\nonedrive:\n", ""
+            return 0, "remote_a:\nremote_b:\n", ""
         if cmd == "lsd":
-            target = args[0]
-            if target == "gdrive:Entertainment":
+            target = args[-1]
+            if target == "remote_a:Media":
                 return (
                     0,
                     "          -1 2026-06-23 02:24:46        -1 Movies\n"
@@ -270,6 +270,8 @@ def test_rclone_list_remote_dirs_and_subpath_persistence(tmp_path: Path, monkeyp
                     "          -1 2026-06-23 02:24:51        -1 TV Extras\n",
                     "",
                 )
+            if target == "remote_b:SlowTimeout":
+                raise TimeoutError()
             return (
                 3,
                 "",
@@ -282,49 +284,63 @@ def test_rclone_list_remote_dirs_and_subpath_persistence(tmp_path: Path, monkeyp
 
     try:
         with TestClient(main_mod.app) as client:
+            # Verify dynamic /api/rclone/remotes parsing
+            remotes_res = client.get("/api/rclone/remotes").json()
+            assert remotes_res["remotes"] == ["remote_a:", "remote_b:"]
+
             # Verify initial subpath map seeded from saved rclone_remote
             s0 = client.get("/api/settings").json()
-            assert s0["rclone_remote_subpaths"] == {"gdrive:": "Entertainment"}
+            assert s0["rclone_remote_subpaths"] == {"remote_a:": "Media"}
 
             # Persist multiple per-remote subpaths
             res_save = client.post(
                 "/api/settings",
                 json={
-                    "rclone_remote": "onedrive:Backup/Media",
+                    "rclone_remote": "remote_b:Archive/Media",
                     "rclone_remote_subpaths": {
-                        "gdrive:": "Entertainment",
-                        "onedrive:": "Backup/Media",
+                        "remote_a:": "Media",
+                        "remote_b:": "Archive/Media",
                     },
                 },
             )
             assert res_save.status_code == 200
             s1 = client.get("/api/settings").json()
-            assert s1["rclone_remote"] == "onedrive:Backup/Media"
+            assert s1["rclone_remote"] == "remote_b:Archive/Media"
             assert s1["rclone_remote_subpaths"] == {
-                "gdrive:": "Entertainment",
-                "onedrive:": "Backup/Media",
+                "remote_a:": "Media",
+                "remote_b:": "Archive/Media",
             }
 
             # Test /api/settings/test-rclone success
-            res_ok = client.post("/api/settings/test-rclone", json={"rclone_remote": "gdrive:Entertainment/"})
+            res_ok = client.post("/api/settings/test-rclone", json={"rclone_remote": "remote_a:Media/"})
             assert res_ok.status_code == 200
             assert res_ok.json() == {
                 "ok": True,
-                "remote_root": "gdrive:Entertainment",
+                "remote_root": "remote_a:Media",
                 "folders": ["Movies", "Shows", "TV Extras"],
                 "error": None,
             }
 
             # Test /api/settings/test-rclone missing directory
-            res_err = client.post("/api/settings/test-rclone", json={"rclone_remote": "onedrive:Missing"})
+            res_err = client.post("/api/settings/test-rclone", json={"rclone_remote": "remote_b:Missing"})
             assert res_err.status_code == 200
             err_body = res_err.json()
             assert err_body["ok"] is False
             assert err_body["folders"] == []
             assert "directory not found" in err_body["error"]
 
+            # Test /api/settings/test-rclone timeout handling
+            res_timeout = client.post("/api/settings/test-rclone", json={"rclone_remote": "remote_b:SlowTimeout"})
+            assert res_timeout.status_code == 200
+            timeout_body = res_timeout.json()
+            assert timeout_body["ok"] is False
+            assert timeout_body["folders"] == []
+            assert "Timed out" in timeout_body["error"]
+
             # Invalid syntax returns 400
             assert client.post("/api/settings/test-rclone", json={"rclone_remote": "no-colon"}).status_code == 400
+            assert client.post("/api/settings/test-rclone", json={"rclone_remote": ":missingremote"}).status_code == 400
+            assert client.post("/api/settings/test-rclone", json={"rclone_remote": "-v:foo"}).status_code == 400
     finally:
         main_mod.settings.bind_db(None)
         test_db.close()

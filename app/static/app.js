@@ -2524,7 +2524,7 @@ async function testRcloneFromSettings() {
   box.replaceChildren();
   if (!raw || !raw.includes(":")) {
     box.className = "settings-rclone-folders error";
-    box.textContent = "Enter a valid remote root first (e.g. gdrive:Entertainment).";
+    box.textContent = "Enter a valid remote root first (e.g. remote:Media).";
     toast(box.textContent, "error");
     return;
   }

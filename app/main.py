@@ -910,7 +910,7 @@ async def update_settings(payload: SettingsUpdateRequest, request: Request) -> R
     if payload.rclone_remote is not None:
         cleaned_remote = payload.rclone_remote.strip().rstrip("/")
         if cleaned_remote and ":" not in cleaned_remote:
-            raise HTTPException(status_code=400, detail="rclone_remote must include a remote prefix (e.g. gdrive:Media)")
+            raise HTTPException(status_code=400, detail="rclone_remote must include a remote prefix (e.g. remote:Media)")
         updates["rclone_remote"] = cleaned_remote
 
     if payload.rclone_remote_subpaths is not None or payload.rclone_remote is not None:

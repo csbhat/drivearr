@@ -258,8 +258,13 @@ class RcloneClient:
     async def list_remote_dirs(self, remote_root: str) -> dict[str, Any]:
         """Run `rclone lsd` on a candidate remote root and return subdirectories or a clean error."""
         cleaned = remote_root.strip().rstrip("/")
-        if not cleaned or ":" not in cleaned or cleaned.startswith("-"):
-            raise ValueError("rclone remote root must include a remote prefix (e.g. gdrive:Media)")
+        if (
+            not cleaned
+            or ":" not in cleaned
+            or cleaned.startswith("-")
+            or not cleaned.split(":", 1)[0].strip()
+        ):
+            raise ValueError("rclone remote root must include a remote prefix (e.g. remote:Media)")
 
         cfg_path = settings.rclone_config_path
         if not cfg_path.is_file():
@@ -271,7 +276,7 @@ class RcloneClient:
             }
 
         try:
-            rc, stdout, stderr = await asyncio.wait_for(self._run("lsd", cleaned), timeout=20.0)
+            rc, stdout, stderr = await self._run("lsd", "--", cleaned, timeout=20.0)
         except asyncio.TimeoutError:
             return {
                 "ok": False,
@@ -338,14 +343,25 @@ class RcloneClient:
                 pass
         return True
 
-    async def _run(self, *args: str) -> tuple[int, str, str]:
+    async def _run(self, *args: str, timeout: float | None = None) -> tuple[int, str, str]:
         proc = await asyncio.create_subprocess_exec(
             "rclone",
             *args,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout_b, stderr_b = await proc.communicate()
+        try:
+            if timeout is not None:
+                stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            else:
+                stdout_b, stderr_b = await proc.communicate()
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+            raise
         return (
             proc.returncode or 0,
             stdout_b.decode("utf-8", errors="replace"),
