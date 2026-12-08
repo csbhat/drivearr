@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.config import Settings, hash_password, migrate_legacy_db_if_needed, verify_password
+from app.db import Database
+from app.poster_service import extract_tmdb_query, make_cache_key
+from app.rclone_client import RcloneClient, find_local_artwork, inspect_local_folder
+
+
+def test_tmdb_cache_key_namespacing() -> None:
+    movie_key = make_cache_key("movie", "The Other Bennet Sister (2026)")
+    tv_key = make_cache_key("tv", "The Other Bennet Sister (2026)")
+    assert movie_key.startswith("movie_")
+    assert tv_key.startswith("tv_")
+    assert movie_key != tv_key
+
+
+def test_extract_tmdb_query_strips_episode_and_season_tags() -> None:
+    assert extract_tmdb_query("The.Other.Bennet.Sister.S01E01.1080p.WEB-DL.mkv") == (
+        "The Other Bennet Sister",
+        None,
+    )
+    assert extract_tmdb_query("Show.Name.2024.S01E02.720p") == ("Show Name", 2024)
+    assert extract_tmdb_query("The Westies (2026) Season 1") == ("The Westies", 2026)
+
+
+def test_multi_season_tv_hierarchy_artwork_and_summary(tmp_path: Path) -> None:
+    show = tmp_path / "Show Name (2024)"
+    s1 = show / "Season 01"
+    s2 = show / "Season 02"
+    s1.mkdir(parents=True)
+    s2.mkdir(parents=True)
+    (s1 / "S01E01.mkv").write_bytes(b"a" * 512)
+    (s2 / "S02E01.mkv").write_bytes(b"b" * 1024)
+    (s2 / "folder.jpg").write_bytes(b"seasonart")
+
+    art = find_local_artwork(show)
+    assert art is not None and art.name == "folder.jpg" and art.parent.name == "Season 02"
+
+    summary = inspect_local_folder(show)
+    assert summary["video_count"] == 2
+    assert summary["artwork_count"] == 1
+    assert summary["verified_local"] is True
+    assert summary["total_bytes"] == 512 + 1024 + len(b"seasonart")
+
+    (show / "poster.jpg").write_bytes(b"rootposter")
+    root_art = find_local_artwork(show)
+    assert root_art is not None and root_art.parent == show and root_art.name == "poster.jpg"
+
+
+def test_password_hashing_and_legacy_db_path_migration(tmp_path: Path) -> None:
+    encoded = hash_password("super-secret")
+    assert verify_password("super-secret", encoded) is True
+    assert verify_password("wrong-password", encoded) is False
+
+    # Build a legacy rotator.db with old local_path prefix
+    legacy_path = tmp_path / "rotator.db"
+    conn = sqlite3.connect(str(legacy_path))
+    conn.execute(
+        """
+        CREATE TABLE rotations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            media_type TEXT NOT NULL,
+            title TEXT NOT NULL,
+            folder_name TEXT NOT NULL,
+            remote_path TEXT NOT NULL,
+            local_path TEXT NOT NULL,
+            jellyfin_path TEXT NOT NULL,
+            imported_at TEXT NOT NULL,
+            expires_at TEXT,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL,
+            progress_text TEXT NOT NULL DEFAULT '',
+            progress_json TEXT,
+            jellyfin_item_id TEXT,
+            adopted INTEGER NOT NULL DEFAULT 0,
+            notified_24h INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            removed_at TEXT,
+            updated_at TEXT NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO rotations (media_type, title, folder_name, remote_path, local_path, jellyfin_path, imported_at, status, updated_at)
+        VALUES ('movie', 'The Shining', 'The Shining (1980)', 'gdrive:Media/Movies/The Shining (1980)',
+                '/old/library/movies/The Shining (1980)', '/data/library/movies/The Shining (1980)',
+                '2026-01-01T00:00:00Z', 'active', '2026-01-01T00:00:00Z');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    target_db_path = tmp_path / "drivearr.db"
+    migrated = migrate_legacy_db_if_needed(target_db_path)
+    assert migrated == target_db_path
+    assert (tmp_path / "rotator.db.pre-drivearr.bak").is_file()
+
+    db = Database(target_db_path)
+    try:
+        remapped = db.migrate_library_paths_if_needed(Path("/media"))
+        assert remapped == 1
+        assert (tmp_path / "drivearr.db.pre-path-migration.bak").is_file()
+        rows = db.list_rotations()
+        assert len(rows) == 1
+        assert rows[0]["local_path"] == "/media/movies/The Shining (1980)"
+    finally:
+        db.close()
+
+
+def test_runtime_settings_and_auth_endpoints(tmp_path: Path, monkeypatch) -> None:
+    cfg_dir = tmp_path / "config"
+    media_dir = tmp_path / "media"
+    (media_dir / "movies").mkdir(parents=True)
+    (media_dir / "tv").mkdir(parents=True)
+    rclone_dir = cfg_dir / "rclone"
+    rclone_dir.mkdir(parents=True)
+    (rclone_dir / "rclone.conf").write_text("[demo]\ntype = local\n", encoding="utf-8")
+
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+    monkeypatch.setenv("RCLONE_CONFIG", str(rclone_dir / "rclone.conf"))
+    monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
+    monkeypatch.setenv("RCLONE_REMOTE", "")
+    monkeypatch.setenv("ADMIN_PASSWORD", "")
+
+    import app.main as main_mod
+
+    # Rebind runtime settings cleanly to isolated tmp DB
+    main_mod.settings.reload_env()
+    test_db = Database(cfg_dir / "drivearr.db")
+    main_mod.settings.bind_db(test_db)
+    main_mod.db = test_db
+    main_mod.jellyfin_client.db = test_db
+    main_mod.rclone_client.db = test_db
+    main_mod.poster_service.db = test_db
+    main_mod.rotator.db = test_db
+
+    try:
+        with TestClient(main_mod.app) as client:
+            res_health = client.get("/api/health")
+            assert res_health.status_code == 200
+            h = res_health.json()
+            assert h["status"] == "ok"
+            assert h["rclone_config_exists"] is True
+            assert h["rclone_configured"] is False
+            assert h["auth_enabled"] is False
+
+            # Update settings via API and verify DB persistence & auth enforcement
+            res_save = client.post(
+                "/api/settings",
+                json={
+                    "rclone_remote": "demo:Media",
+                    "jellyfin_url": "http://jellyfin:8096",
+                    "jellyfin_library_root": "/media",
+                    "leaving_soon_days": 21,
+                    "min_free_disk_gib": 50,
+                    "auth_enabled": True,
+                    "admin_username": "manager",
+                    "new_password": "password123",
+                },
+            )
+            assert res_save.status_code == 200
+            assert res_save.json()["auth_enabled"] is True
+
+            # Verify settings masked/persisted
+            res_get = client.get("/api/settings")
+            assert res_get.status_code == 200
+            s = res_get.json()
+            assert s["rclone_remote"] == "demo:Media"
+            assert s["leaving_soon_days"] == 21
+            assert s["admin_username"] == "manager"
+            assert s["auth_enabled"] is True
+
+            # Clear cookie -> 401 on protected endpoint, then login with DB credentials
+            client.cookies.clear()
+            assert client.get("/api/settings").status_code == 401
+            assert (
+                client.post(
+                    "/api/login",
+                    json={"username": "manager", "password": "wrong"},
+                ).status_code
+                == 401
+            )
+            res_login = client.post(
+                "/api/login",
+                json={"username": "manager", "password": "password123"},
+            )
+            assert res_login.status_code == 200
+            assert client.get("/api/settings").status_code == 200
+    finally:
+        main_mod.settings.bind_db(None)
+        test_db.close()
+
+
+def test_rclone_validate_remote_path_requires_config(tmp_path: Path, monkeypatch) -> None:
+    s = Settings()
+    monkeypatch.setenv("RCLONE_REMOTE", "")
+    s.reload_env()
+    import app.config as cfg_mod
+    old_settings = cfg_mod.settings
+    try:
+        # Ensure empty remote fails cleanly in validate_remote_child_path
+        import app.rclone_client as rc_mod
+        monkeypatch.setattr(rc_mod, "settings", s)
+        try:
+            RcloneClient.validate_remote_child_path("demo:Media/Movies/Test")
+            assert False, "Expected ValueError when rclone_remote is unset"
+        except ValueError:
+            pass
+    finally:
+        cfg_mod.settings = old_settings

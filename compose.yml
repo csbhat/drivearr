@@ -1,0 +1,17 @@
+services:
+  drivearr:
+    image: ghcr.io/OWNER/drivearr:latest
+    build: .
+    container_name: drivearr
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=UTC
+    ports:
+      - "8098:8098"
+    volumes:
+      # Stores drivearr.db, poster cache, runtime settings, and rclone/rclone.conf
+      - ./config:/config
+      # Local media library containing movies/ and tv/ subdirectories
+      - /path/to/media:/media
+    restart: unless-stopped

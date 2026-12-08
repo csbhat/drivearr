@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Drivearr</title>
+  <link rel="stylesheet" href="/static/styles.css?v=1" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">DA</div>
+        <div>
+          <h1>Drivearr</h1>
+          <p class="subtitle" id="header-subtitle">Remote storage &rarr; Jellyfin library rotation</p>
+        </div>
+      </div>
+
+      <div class="topbar-meta">
+        <div class="disk-pill" id="disk-pill" title="/media">
+          <div class="disk-text">
+            <span>Library Storage</span>
+            <strong id="disk-label">Loading...</strong>
+          </div>
+          <div class="disk-bar"><div class="disk-bar-fill" id="disk-bar-fill"></div></div>
+        </div>
+
+        <button class="status-pill" id="jellyfin-pill" type="button" title="Configure Jellyfin API key">
+          <span class="dot"></span>
+          <span id="jellyfin-label">Jellyfin...</span>
+        </button>
+
+        <select
+          id="bwlimit-select"
+          class="sort-select bwlimit-select"
+          aria-label="Transfer speed limit"
+          title="rclone bandwidth limit (--bwlimit) for subsequent transfers"
+        >
+          <option value="off">Speed: Unlimited</option>
+          <option value="4M">Speed: 4 MB/s</option>
+          <option value="8M">Speed: 8 MB/s</option>
+          <option value="15M">Speed: 15 MB/s</option>
+          <option value="08:00,4M 23:00,off">Speed: Daytime 4M</option>
+        </select>
+
+        <button class="btn btn-secondary" id="run-expiry-btn" type="button">
+          Sync &amp; Check Expiry
+        </button>
+
+        <button
+          class="btn btn-secondary activity-trigger-btn"
+          id="activity-drawer-btn"
+          type="button"
+          title="Activity &amp; Transfer Logs"
+          aria-label="Open activity logs"
+          aria-expanded="false"
+          aria-controls="activity-drawer"
+        >
+          <svg class="activity-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <polyline points="12 7 12 12 15.5 14"></polyline>
+          </svg>
+          <span>Activity</span>
+          <span class="activity-job-badge hidden" id="activity-active-badge">0</span>
+        </button>
+
+        <button class="btn btn-secondary" id="settings-btn" type="button" title="Drivearr Settings">
+          Settings
+        </button>
+
+        <button class="btn btn-outline hidden" id="logout-btn" type="button" title="Sign out">
+          Logout
+        </button>
+      </div>
+    </header>
+
+    <div class="banner hidden" id="jellyfin-warning">
+      <div>
+        <strong>Jellyfin API key not configured.</strong>
+        Imports and rotation work normally, but <em>Leaving Soon</em> collection sync and instant library refreshes require an API key from Jellyfin Dashboard &rarr; Administration &rarr; API Keys.
+      </div>
+      <button class="btn btn-primary btn-sm" id="banner-config-btn" type="button">Set API Key</button>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="local" role="tab" aria-selected="true" type="button">
+        Local <span class="tab-count" id="local-tab-count">0</span>
+      </button>
+      <button class="tab" data-tab="catalog" role="tab" aria-selected="false" type="button">
+        Drive <span class="tab-count" id="catalog-tab-count">0</span>
+      </button>
+    </nav>
+
+    <main>
+      <!-- Local Tab (Unified Local Library + Active Rotation) -->
+      <section id="tab-local" class="tab-panel active">
+        <div class="toolbar toolbar-single">
+          <div class="search-wrap">
+            <input id="local-search" type="search" placeholder="Search local movies &amp; TV..." autocomplete="off" />
+          </div>
+
+          <select id="local-type-filter" class="sort-select" aria-label="Filter local media type">
+            <option value="all">All Types</option>
+            <option value="movies">Movies</option>
+            <option value="tv">TV Shows</option>
+          </select>
+
+          <div class="filter-group" id="local-status-filters">
+            <button class="chip active" data-status="all" type="button">All</button>
+            <button class="chip" data-status="in_rotation" type="button">In Rotation</button>
+            <button class="chip" data-status="leaving_soon" type="button">Leaving Soon</button>
+            <button class="chip" data-status="expiry_paused" type="button">Expiry Paused</button>
+            <button class="chip" data-status="local_only" type="button">Local Only</button>
+            <button class="chip" data-status="backed_up" type="button">Backed Up</button>
+          </div>
+
+          <select id="local-sort" class="sort-select" aria-label="Sort local library">
+            <option value="title_asc">Title (A&ndash;Z)</option>
+            <option value="expiry_asc">Expiry (Soonest)</option>
+            <option value="size_desc">Size (Largest)</option>
+            <option value="size_asc">Size (Smallest)</option>
+          </select>
+
+          <button class="btn btn-secondary btn-icon-refresh" id="refresh-local-btn" type="button" title="Refresh local library &amp; Drive status (Shift+Click to re-fetch all metadata)" aria-label="Refresh local library">&#x21bb;</button>
+        </div>
+
+        <div class="summary-bar" id="local-summary-bar">
+          <span class="summary-bar-text" id="local-summary-text">0 in rotation &middot; 0 B rotated &middot; 0 leaving soon</span>
+          <label class="toggle-label">
+            <input type="checkbox" id="show-history-toggle" />
+            <span>Show removed / failed history</span>
+          </label>
+        </div>
+
+        <div id="local-list" class="card-list"></div>
+      </section>
+
+      <!-- Drive Tab -->
+      <section id="tab-catalog" class="tab-panel">
+        <div class="toolbar toolbar-single">
+          <div class="search-wrap">
+            <input id="catalog-search" type="search" placeholder="Search Drive movies &amp; TV..." autocomplete="off" />
+          </div>
+
+          <select id="catalog-type-filter" class="sort-select" aria-label="Filter Drive media type">
+            <option value="all">All Types</option>
+            <option value="movies">Movies</option>
+            <option value="tv">TV Shows</option>
+          </select>
+
+          <div class="filter-group" id="status-filters">
+            <button class="chip active" data-status="all" type="button">All</button>
+            <button class="chip" data-status="remote_only" type="button">Remote Only</button>
+            <button class="chip" data-status="managed" type="button">In Rotation</button>
+            <button class="chip" data-status="local" type="button">Already Local</button>
+          </div>
+
+          <select id="catalog-sort" class="sort-select" aria-label="Sort Drive catalog">
+            <option value="title_asc">Title (A&ndash;Z)</option>
+            <option value="size_desc">Size (Largest)</option>
+            <option value="size_asc">Size (Smallest)</option>
+          </select>
+
+          <button class="btn btn-secondary btn-icon-refresh" id="refresh-catalog-btn" type="button" title="Refresh Drive catalog (Shift+Click to re-fetch all metadata)" aria-label="Refresh Drive catalog">&#x21bb;</button>
+        </div>
+
+        <div id="catalog-list" class="card-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Activity Slide-Over Drawer -->
+  <div class="drawer-backdrop hidden" id="activity-drawer-backdrop">
+    <aside class="activity-drawer" id="activity-drawer" role="dialog" aria-modal="true" aria-labelledby="activity-drawer-title">
+      <div class="drawer-header">
+        <div class="drawer-title-group">
+          <h2 id="activity-drawer-title">Activity Logs</h2>
+          <span class="tab-count" id="activity-tab-count">0</span>
+        </div>
+        <div class="drawer-header-actions">
+          <button class="btn btn-secondary btn-icon-refresh" id="refresh-activity-btn" type="button" title="Refresh logs" aria-label="Refresh activity logs">&#x21bb;</button>
+          <button class="icon-btn" id="activity-drawer-close" type="button" aria-label="Close">&times;</button>
+        </div>
+      </div>
+
+      <div class="drawer-filters">
+        <input id="activity-search" class="text-input" type="search" placeholder="Filter activity logs..." autocomplete="off" />
+
+        <div class="drawer-filter-row">
+          <div class="filter-group" id="activity-level-filters">
+            <button class="chip active" data-level="all" type="button">All</button>
+            <button class="chip" data-level="info" type="button">Info</button>
+            <button class="chip" data-level="success" type="button">Success</button>
+            <button class="chip" data-level="warning" type="button">Warning</button>
+            <button class="chip" data-level="error" type="button">Error</button>
+          </div>
+
+          <select id="activity-type-filter" class="sort-select" aria-label="Filter by event type">
+            <option value="all">All Events</option>
+            <option value="import">Imports</option>
+            <option value="export">Exports</option>
+            <option value="removal">Removals</option>
+            <option value="expiry">Expiry &amp; Pause</option>
+            <option value="unmanage">Unmanage</option>
+            <option value="jellyfin">Jellyfin Sync</option>
+            <option value="rename">Drive Rename</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="drawer-body">
+        <div id="activity-list" class="activity-list"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Export to Drive Modal -->
+  <div class="modal-backdrop hidden" id="export-modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+      <div class="modal-header">
+        <h2 id="export-modal-title">Export to Google Drive</h2>
+        <button class="icon-btn" id="export-modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-subject" id="export-subject"></p>
+        <p class="modal-subpath" id="export-subpath"></p>
+        <p class="safety-note hidden" id="export-drive-warning"></p>
+        <div class="export-matches-box hidden" id="export-matches-box">
+          <div class="export-matches-title">Existing Drive matches found:</div>
+          <ul class="export-matches-list" id="export-matches-list"></ul>
+          <div class="export-conflict-radios" id="export-conflict-radios">
+            <label class="conflict-radio-label">
+              <input type="radio" name="export-conflict-mode" id="export-mode-separate" value="separate" />
+              <span id="export-mode-separate-label">Upload as separate folder</span>
+            </label>
+            <label class="conflict-radio-label">
+              <input type="radio" name="export-conflict-mode" id="export-mode-replace" value="replace" />
+              <span>Replace existing Drive folder</span>
+            </label>
+            <select id="export-replace-select" class="sort-select export-replace-select hidden" aria-label="Select Drive folder to replace"></select>
+          </div>
+        </div>
+
+        <label class="field-label">After verified upload:</label>
+        <div class="export-options" id="export-post-options">
+          <button class="preset-btn active" data-action="keep_local" type="button">
+            Keep Local
+            <span class="preset-desc">Back up to Drive and keep local files untouched</span>
+          </button>
+          <button class="preset-btn" data-action="keep_rotation" type="button">
+            Keep in Rotation with TTL
+            <span class="preset-desc">Back up to Drive and auto-expire local copy after TTL</span>
+          </button>
+          <button class="preset-btn" data-action="delete_local" type="button">
+            Delete Local After Verified Upload
+            <span class="preset-desc">Verify every file size on Drive via lsjson, then remove local copy</span>
+          </button>
+        </div>
+
+        <div class="hidden" id="export-ttl-section">
+          <label class="field-label" style="margin-top: 12px;">Rotation TTL:</label>
+          <div class="ttl-presets" id="export-ttl-presets">
+            <button class="preset-btn active" data-mode="30" type="button">30 days</button>
+            <button class="preset-btn" data-mode="90" type="button">90 days (3 mo)</button>
+            <button class="preset-btn" data-mode="180" type="button">180 days (6 mo)</button>
+            <button class="preset-btn" data-mode="custom" type="button">Custom Date</button>
+            <button class="preset-btn" data-mode="pinned" type="button">Pause Expiry (No Expiry)</button>
+          </div>
+          <div class="custom-date-row hidden" id="export-custom-date-row">
+            <label for="export-custom-date-input">Keep locally until:</label>
+            <input type="date" id="export-custom-date-input" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="export-cancel-btn" type="button">Cancel</button>
+        <button class="btn btn-primary" id="export-confirm-btn" type="button">Start Export</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import / Adopt TTL Modal -->
+  <div class="modal-backdrop hidden" id="ttl-modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="ttl-modal-title">
+      <div class="modal-header">
+        <h2 id="ttl-modal-title">Import Title</h2>
+        <button class="icon-btn" id="ttl-modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-subject" id="ttl-subject"></p>
+        <p class="modal-subpath" id="ttl-subpath"></p>
+
+        <div class="ttl-presets" id="ttl-presets">
+          <button class="preset-btn active" data-mode="30" type="button">30 days</button>
+          <button class="preset-btn" data-mode="90" type="button">90 days (3 mo)</button>
+          <button class="preset-btn" data-mode="180" type="button">180 days (6 mo)</button>
+          <button class="preset-btn" data-mode="custom" type="button">Custom Date</button>
+          <button class="preset-btn" data-mode="pinned" type="button">Pause Expiry (No Expiry)</button>
+        </div>
+
+        <div class="custom-date-row hidden" id="custom-date-row">
+          <label for="custom-date-input">Keep locally until:</label>
+          <input type="date" id="custom-date-input" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="ttl-cancel-btn" type="button">Cancel</button>
+        <button class="btn btn-primary" id="ttl-confirm-btn" type="button">Start Import</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Remove Confirmation Modal -->
+  <div class="modal-backdrop hidden" id="remove-modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="remove-modal-title">
+      <div class="modal-header">
+        <h2 id="remove-modal-title">Remove Local Copy</h2>
+        <button class="icon-btn" id="remove-modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="remove-modal-text"></p>
+        <p class="safety-note" id="remove-modal-note">
+          Safety check: <code>rclone lsjson</code> will verify matching files exist on the remote before deleting the local folder. Jellyfin will be refreshed immediately afterward.
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="remove-cancel-btn" type="button">Cancel</button>
+        <button class="btn btn-danger" id="remove-confirm-btn" type="button">Remove Now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Unified Manage Rotation Modal -->
+  <div class="modal-backdrop hidden" id="expiry-modal">
+    <div class="modal manage-modal" role="dialog" aria-modal="true" aria-labelledby="expiry-modal-title">
+      <div class="modal-header">
+        <h2 id="expiry-modal-title">Manage Title</h2>
+        <button class="icon-btn" id="expiry-modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-subject" id="expiry-subject"></p>
+        <p class="modal-subpath" id="expiry-current"></p>
+
+        <div class="manage-section">
+          <div class="manage-section-title">Expiration</div>
+          <div class="manage-quick-grid">
+            <button class="preset-btn preset-btn-compact" id="expiry-extend-30-btn" type="button" title="Add 30 days to current expiry">+30d</button>
+            <button class="preset-btn preset-btn-compact" id="expiry-extend-90-btn" type="button" title="Add 90 days to current expiry">+90d</button>
+            <span class="manage-quick-presets" id="expiry-presets">
+              <button class="preset-btn preset-btn-compact" data-days="0.5" type="button" title="Set expiry to 12 hours from now">12h</button>
+              <button class="preset-btn preset-btn-compact" data-days="7" type="button" title="Set expiry to 7 days from now">7d</button>
+              <button class="preset-btn preset-btn-compact" data-days="14" type="button" title="Set expiry to 14 days from now">14d</button>
+            </span>
+          </div>
+
+          <div class="expiry-fields">
+            <div>
+              <label class="field-label" for="expiry-days-input">Days from now:</label>
+              <input type="number" id="expiry-days-input" class="text-input" step="0.5" min="0.05" max="3650" placeholder="e.g. 10 or 0.5" />
+            </div>
+            <div>
+              <label class="field-label" for="expiry-datetime-input">Exact local date &amp; time:</label>
+              <input type="datetime-local" id="expiry-datetime-input" class="text-input" />
+            </div>
+          </div>
+
+          <div class="manage-save-row">
+            <button class="btn btn-primary btn-sm" id="expiry-save-btn" type="button">Save Expiry</button>
+          </div>
+        </div>
+
+        <div class="manage-divider" role="separator"></div>
+
+        <div class="manage-section">
+          <div class="manage-section-title">Lifecycle Actions</div>
+          <div class="manage-actions-list">
+            <button class="manage-action-btn" id="manage-refresh-metadata-btn" type="button">Refresh Metadata</button>
+            <button class="manage-action-btn" id="manage-pause-btn" type="button">Pause Expiry</button>
+            <button class="manage-action-btn" id="manage-unmanage-btn" type="button">Unmanage (Keep Local)</button>
+            <button class="manage-action-btn danger" id="manage-remove-btn" type="button">Remove Now (Delete Local)</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="expiry-cancel-btn" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop hidden" id="settings-modal">
+    <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+      <div class="modal-header">
+        <h2 id="settings-modal-title">Drivearr Settings</h2>
+        <button class="icon-btn" id="settings-modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button class="settings-tab active" data-settings-tab="connections" type="button">Connections</button>
+        <button class="settings-tab" data-settings-tab="storage" type="button">Rotation &amp; Storage</button>
+        <button class="settings-tab" data-settings-tab="notifications" type="button">Notifications</button>
+        <button class="settings-tab" data-settings-tab="auth" type="button">Authentication</button>
+      </div>
+
+      <div class="modal-body settings-body">
+        <section class="settings-section active" id="settings-sec-connections">
+          <div class="settings-card">
+            <div class="settings-card-title">rclone Remote Storage</div>
+            <p class="settings-hint" id="settings-rclone-status"></p>
+            <div class="remote-chip-row hidden" id="settings-remote-chips"></div>
+            <label class="field-label" for="settings-rclone-remote">rclone Remote Root (parent containing Movies/ &amp; Shows/)</label>
+            <input type="text" id="settings-rclone-remote" class="text-input" placeholder="e.g. gdrive:Media" autocomplete="off" />
+            <p class="settings-hint" id="settings-local-root-note"></p>
+          </div>
+
+          <div class="settings-card">
+            <div class="settings-card-title">Jellyfin Integration</div>
+            <p class="settings-hint" id="settings-jf-status"></p>
+            <div class="settings-grid">
+              <div>
+                <label class="field-label" for="settings-jellyfin-url">Jellyfin URL</label>
+                <input type="url" id="settings-jellyfin-url" class="text-input" placeholder="http://jellyfin:8096" autocomplete="off" />
+              </div>
+              <div>
+                <label class="field-label" for="settings-jellyfin-library-root">Jellyfin Library Mount Root</label>
+                <input type="text" id="settings-jellyfin-library-root" class="text-input" placeholder="/media" autocomplete="off" />
+              </div>
+            </div>
+            <div class="settings-grid">
+              <div>
+                <label class="field-label" for="settings-api-key">Jellyfin API Key <span id="settings-jf-key-badge" class="settings-key-badge"></span></label>
+                <input type="password" id="settings-api-key" class="text-input" placeholder="Leave blank to keep existing key" autocomplete="off" />
+              </div>
+              <div>
+                <label class="field-label" for="settings-jellyfin-user-id">Jellyfin User ID (optional)</label>
+                <input type="text" id="settings-jellyfin-user-id" class="text-input" placeholder="Auto-detect primary admin" autocomplete="off" />
+              </div>
+            </div>
+            <div class="settings-inline-row">
+              <label class="checkbox-row" for="settings-clear-jf-key">
+                <input type="checkbox" id="settings-clear-jf-key" />
+                <span>Clear saved Jellyfin API key</span>
+              </label>
+              <button class="btn btn-secondary btn-sm" id="settings-test-jf-btn" type="button">Test Jellyfin</button>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div class="settings-card-title">TMDB Metadata &amp; Posters</div>
+            <label class="field-label" for="settings-tmdb-key">TMDB API Key (v3 auth) <span id="settings-tmdb-key-badge" class="settings-key-badge"></span></label>
+            <input type="password" id="settings-tmdb-key" class="text-input" placeholder="Leave blank to keep existing key" autocomplete="off" />
+            <div class="settings-inline-row">
+              <label class="checkbox-row" for="settings-clear-tmdb-key">
+                <input type="checkbox" id="settings-clear-tmdb-key" />
+                <span>Clear saved TMDB API key</span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section" id="settings-sec-storage">
+          <div class="settings-grid">
+            <div>
+              <label class="field-label" for="settings-leaving-collection">Leaving Soon Collection</label>
+              <input type="text" id="settings-leaving-collection" class="text-input" placeholder="Leaving Soon" />
+            </div>
+            <div>
+              <label class="field-label" for="settings-leaving-days">Leaving Soon Window (days)</label>
+              <input type="number" id="settings-leaving-days" class="text-input" min="1" max="3650" />
+            </div>
+            <div>
+              <label class="field-label" for="settings-watched-shorten">Auto-Shorten Watched (days, 0 = off)</label>
+              <input type="number" id="settings-watched-shorten" class="text-input" min="0" max="3650" />
+            </div>
+            <div>
+              <label class="field-label" for="settings-min-free-gib">Min Free Disk Reserve (GiB)</label>
+              <input type="number" id="settings-min-free-gib" class="text-input" min="0" step="1" />
+            </div>
+            <div>
+              <label class="field-label" for="settings-expiry-interval">Expiry Check Interval (minutes)</label>
+              <input type="number" id="settings-expiry-interval" class="text-input" min="1" max="10080" />
+            </div>
+            <div>
+              <label class="field-label" for="settings-max-jobs">Max Concurrent Transfers</label>
+              <input type="number" id="settings-max-jobs" class="text-input" min="1" max="16" />
+            </div>
+            <div>
+              <label class="field-label" for="settings-catalog-ttl">Catalog Cache TTL (seconds)</label>
+              <input type="number" id="settings-catalog-ttl" class="text-input" min="10" max="86400" />
+            </div>
+            <div>
+              <label class="field-label" for="settings-bwlimit">rclone Bandwidth Limit</label>
+              <input type="text" id="settings-bwlimit" class="text-input" placeholder="off, 8M, or 08:00,4M 23:00,off" />
+            </div>
+          </div>
+          <label class="checkbox-row" for="settings-auto-evict">
+            <input type="checkbox" id="settings-auto-evict" />
+            <span>Auto-evict oldest unpinned, remote-verified rotations when disk drops below Min Free Reserve</span>
+          </label>
+        </section>
+
+        <section class="settings-section" id="settings-sec-notifications">
+          <div class="settings-card">
+            <div class="settings-card-title">Webhook (Discord / ntfy / Generic POST)</div>
+            <label class="field-label" for="settings-webhook-url">Webhook URL <span id="settings-webhook-badge" class="settings-key-badge"></span></label>
+            <input type="password" id="settings-webhook-url" class="text-input" placeholder="Leave blank to keep existing webhook URL" autocomplete="off" />
+            <div class="settings-inline-row">
+              <label class="checkbox-row" for="settings-clear-webhook">
+                <input type="checkbox" id="settings-clear-webhook" />
+                <span>Clear saved webhook URL</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div class="settings-card-title">Telegram Bot</div>
+            <div class="settings-grid">
+              <div>
+                <label class="field-label" for="settings-tg-token">Bot Token <span id="settings-tg-badge" class="settings-key-badge"></span></label>
+                <input type="password" id="settings-tg-token" class="text-input" placeholder="Leave blank to keep existing token" autocomplete="off" />
+              </div>
+              <div>
+                <label class="field-label" for="settings-tg-chat-id">Chat ID</label>
+                <input type="text" id="settings-tg-chat-id" class="text-input" placeholder="e.g. 123456789" autocomplete="off" />
+              </div>
+            </div>
+            <div class="settings-inline-row">
+              <label class="checkbox-row" for="settings-clear-tg-token">
+                <input type="checkbox" id="settings-clear-tg-token" />
+                <span>Clear saved bot token</span>
+              </label>
+              <button class="btn btn-secondary btn-sm" id="settings-test-notif-btn" type="button">Send Test Notification</button>
+            </div>
+            <p class="settings-hint" id="settings-notif-status"></p>
+          </div>
+        </section>
+
+        <section class="settings-section" id="settings-sec-auth">
+          <p class="settings-hint" id="settings-auth-status"></p>
+          <label class="checkbox-row" for="settings-auth-enabled" style="margin-bottom: 12px;">
+            <input type="checkbox" id="settings-auth-enabled" />
+            <span>Require username &amp; password sign-in for web UI and API</span>
+          </label>
+          <div class="settings-grid">
+            <div>
+              <label class="field-label" for="settings-admin-user">Admin Username</label>
+              <input type="text" id="settings-admin-user" class="text-input" placeholder="admin" autocomplete="username" />
+            </div>
+            <div></div>
+            <div>
+              <label class="field-label" for="settings-new-password">New Password</label>
+              <input type="password" id="settings-new-password" class="text-input" placeholder="Leave blank to keep current password" autocomplete="new-password" />
+            </div>
+            <div>
+              <label class="field-label" for="settings-confirm-password">Confirm New Password</label>
+              <input type="password" id="settings-confirm-password" class="text-input" placeholder="Repeat new password" autocomplete="new-password" />
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="settings-cancel-btn" type="button">Close</button>
+        <button class="btn btn-primary" id="settings-save-btn" type="button">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="bulk-bar hidden" id="bulk-bar" role="region" aria-label="Bulk actions">
+    <div class="bulk-bar-info">
+      <strong id="bulk-count">0 selected</strong>
+      <button class="btn btn-secondary btn-sm" id="bulk-select-all-btn" type="button">Select All Visible</button>
+      <button class="btn btn-outline btn-sm" id="bulk-clear-btn" type="button">Clear</button>
+    </div>
+    <div class="bulk-bar-actions" id="bulk-actions"></div>
+  </div>
+
+  <div class="scroll-nav is-hidden" id="scroll-nav" aria-label="Page navigation">
+    <button class="scroll-nav-btn" id="scroll-top-btn" type="button" title="Scroll to top" aria-label="Scroll to top">&uarr; Top</button>
+    <button class="scroll-nav-btn" id="scroll-bottom-btn" type="button" title="Scroll to bottom" aria-label="Scroll to bottom">&darr; Bottom</button>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+  <script src="/static/app.js?v=1"></script>
+</body>
+</html>

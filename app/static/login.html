@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In &middot; Drivearr</title>
+  <link rel="stylesheet" href="/static/styles.css?v=1" />
+</head>
+<body class="login-page">
+  <main class="login-card" role="main">
+    <div class="login-header">
+      <div class="brand-logo" aria-hidden="true">DA</div>
+      <div>
+        <h1>Drivearr</h1>
+        <p class="subtitle">Sign in to manage library rotation</p>
+      </div>
+    </div>
+
+    <div class="login-error hidden" id="login-error" role="alert"></div>
+
+    <form class="login-form" id="login-form">
+      <div>
+        <label class="field-label" for="username">Username</label>
+        <input
+          class="text-input"
+          id="username"
+          name="username"
+          type="text"
+          autocomplete="username"
+          placeholder="admin"
+          required
+          autofocus
+        />
+      </div>
+
+      <div>
+        <label class="field-label" for="password">Password</label>
+        <input
+          class="text-input"
+          id="password"
+          name="password"
+          type="password"
+          autocomplete="current-password"
+          placeholder="Enter password"
+          required
+        />
+      </div>
+
+      <label class="checkbox-row" for="remember-me">
+        <input id="remember-me" name="remember_me" type="checkbox" />
+        <span>Remember me (30 days)</span>
+      </label>
+
+      <button class="btn btn-primary login-submit" id="login-submit-btn" type="submit">
+        Sign In
+      </button>
+    </form>
+  </main>
+
+  <script>
+    const form = document.getElementById("login-form");
+    const errBox = document.getElementById("login-error");
+    const submitBtn = document.getElementById("login-submit-btn");
+    const passwordInput = document.getElementById("password");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errBox.classList.add("hidden");
+      errBox.textContent = "";
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Signing in...";
+
+      try {
+        const resp = await fetch("/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: document.getElementById("username").value.trim(),
+            password: passwordInput.value,
+            remember_me: document.getElementById("remember-me").checked,
+          }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(data.detail || "Invalid username or password");
+        }
+        window.location.href = "/";
+      } catch (err) {
+        errBox.textContent = err.message || "Sign in failed";
+        errBox.classList.remove("hidden");
+        passwordInput.focus();
+        passwordInput.select();
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Sign In";
+      }
+    });
+  </script>
+</body>
+</html>
