@@ -2337,6 +2337,83 @@ function switchSettingsTab(tabName) {
   });
 }
 
+const RCLONE_SUBPATHS_KEY = "drivearr_rclone_subpaths";
+
+function splitRemoteRoot(rawValue) {
+  const val = String(rawValue || "").trim().replace(/\/+$/, "");
+  const colonIdx = val.indexOf(":");
+  if (colonIdx <= 0) return { remote: "", subpath: "" };
+  const remote = val.slice(0, colonIdx + 1);
+  const subpath = val.slice(colonIdx + 1);
+  return { remote, subpath };
+}
+
+function loadRemoteSubpathMap() {
+  try {
+    const raw = localStorage.getItem(RCLONE_SUBPATHS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof k === "string" && k.includes(":") && typeof v === "string") {
+        const prefix = `${k.split(":", 1)[0].trim()}:`;
+        if (prefix !== ":") out[prefix] = v.trim().replace(/\/+$/, "");
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveRemoteSubpathMap(map) {
+  try {
+    localStorage.setItem(RCLONE_SUBPATHS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function recordRemoteSubpath(rawValue) {
+  const { remote, subpath } = splitRemoteRoot(rawValue);
+  if (!remote) return loadRemoteSubpathMap();
+  const map = loadRemoteSubpathMap();
+  map[remote] = subpath;
+  saveRemoteSubpathMap(map);
+  return map;
+}
+
+function initRemoteSubpathsFromSettings(data) {
+  const serverMap =
+    data && data.rclone_remote_subpaths && typeof data.rclone_remote_subpaths === "object"
+      ? data.rclone_remote_subpaths
+      : {};
+  const merged = { ...serverMap, ...loadRemoteSubpathMap() };
+  const saved = splitRemoteRoot(data?.rclone_remote || "");
+  if (saved.remote) {
+    merged[saved.remote] = saved.subpath;
+  }
+  saveRemoteSubpathMap(merged);
+  return merged;
+}
+
+function syncRemoteChipsActive(rawValue) {
+  const row = $("#settings-remote-chips");
+  if (!row) return;
+  const { remote } = splitRemoteRoot(rawValue);
+  row.querySelectorAll(".remote-chip").forEach((chip) => {
+    chip.classList.toggle("active", Boolean(remote) && chip.dataset.remote === remote);
+  });
+}
+
+function clearRcloneFoldersResult() {
+  const box = $("#settings-rclone-folders");
+  if (!box) return;
+  box.replaceChildren();
+  box.className = "settings-rclone-folders hidden";
+}
+
 function renderRemoteChips(remotes) {
   const row = $("#settings-remote-chips");
   if (!row) return;
@@ -2353,13 +2430,16 @@ function renderRemoteChips(remotes) {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "remote-chip";
+    chip.dataset.remote = r;
     chip.textContent = r;
     chip.addEventListener("click", () => {
       const input = $("#settings-rclone-remote");
       if (input) {
-        const cur = input.value.trim();
-        const suffix = cur.includes(":") ? cur.split(":", 2)[1] : "";
-        input.value = suffix ? `${r}${suffix}` : r;
+        const map = recordRemoteSubpath(input.value);
+        const savedSubpath = map[r] || "";
+        input.value = savedSubpath ? `${r}${savedSubpath}` : r;
+        syncRemoteChipsActive(input.value);
+        clearRcloneFoldersResult();
         input.focus();
       }
     });
@@ -2378,8 +2458,11 @@ async function openSettingsModal(initialTab = "connections") {
       ? `rclone config found at ${data.rclone_config_path}`
       : `rclone.conf not found at ${data.rclone_config_path} — mount your /config volume and add rclone.conf`;
     $("#settings-rclone-status").textContent = rcloneMsg;
+    initRemoteSubpathsFromSettings(data);
     renderRemoteChips(data.rclone_remotes || []);
     $("#settings-rclone-remote").value = data.rclone_remote || "";
+    syncRemoteChipsActive(data.rclone_remote || "");
+    clearRcloneFoldersResult();
     $("#settings-local-root-note").textContent = `Local container mount root: ${data.local_library_root || "/media"}`;
 
     $("#settings-jf-status").textContent = data.jellyfin_status.authenticated
@@ -2429,6 +2512,81 @@ async function openSettingsModal(initialTab = "connections") {
     $("#settings-modal").classList.remove("hidden");
   } catch (err) {
     toast(err.message, "error");
+  }
+}
+
+async function testRcloneFromSettings() {
+  const btn = $("#settings-test-rclone-btn");
+  const input = $("#settings-rclone-remote");
+  const box = $("#settings-rclone-folders");
+  const raw = (input?.value || "").trim().replace(/\/+$/, "");
+
+  box.replaceChildren();
+  if (!raw || !raw.includes(":")) {
+    box.className = "settings-rclone-folders error";
+    box.textContent = "Enter a valid remote root first (e.g. gdrive:Entertainment).";
+    toast(box.textContent, "error");
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = "Listing...";
+  try {
+    const res = await api("/api/settings/test-rclone", {
+      method: "POST",
+      body: JSON.stringify({ rclone_remote: raw }),
+    });
+    box.replaceChildren();
+    if (!res.ok) {
+      box.className = "settings-rclone-folders error";
+      box.textContent = `Error: ${res.error || "Failed to list remote folders"}`;
+      toast(res.error || "Failed to list remote folders", "error");
+      return;
+    }
+
+    const folders = Array.isArray(res.folders) ? res.folders : [];
+    box.className = "settings-rclone-folders ok";
+    const summary = document.createElement("span");
+    if (!folders.length) {
+      summary.textContent = `${res.remote_root} reachable — no subdirectories found.`;
+      box.appendChild(summary);
+      toast(`${res.remote_root} reachable (0 folders)`);
+      return;
+    }
+
+    const hasMovies = folders.includes("Movies");
+    const hasShows = folders.includes("Shows");
+    summary.textContent =
+      hasMovies && hasShows
+        ? `Found ${folders.length} folder(s) (Movies/ & Shows/ ready):`
+        : `Found ${folders.length} folder(s):`;
+    box.appendChild(summary);
+
+    for (const folder of folders) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `folder-chip${folder === "Movies" || folder === "Shows" ? " expected" : ""}`;
+      chip.textContent = `${folder}/`;
+      chip.title = `Use ${res.remote_root.endsWith(":") ? `${res.remote_root}${folder}` : `${res.remote_root}/${folder}`}`;
+      chip.addEventListener("click", () => {
+        if (!input) return;
+        input.value = res.remote_root.endsWith(":")
+          ? `${res.remote_root}${folder}`
+          : `${res.remote_root}/${folder}`;
+        recordRemoteSubpath(input.value);
+        syncRemoteChipsActive(input.value);
+        input.focus();
+      });
+      box.appendChild(chip);
+    }
+    toast(`Found ${folders.length} folder(s) under ${res.remote_root}`);
+  } catch (err) {
+    box.className = "settings-rclone-folders error";
+    box.textContent = `Error: ${err.message}`;
+    toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Test / List Folders";
   }
 }
 
@@ -2494,8 +2652,12 @@ async function saveSettings() {
     return;
   }
 
+  const rcloneRemoteVal = $("#settings-rclone-remote").value.trim().replace(/\/+$/, "");
+  const rcloneSubpathsMap = recordRemoteSubpath(rcloneRemoteVal);
+
   const payload = {
-    rclone_remote: $("#settings-rclone-remote").value.trim(),
+    rclone_remote: rcloneRemoteVal,
+    rclone_remote_subpaths: rcloneSubpathsMap,
     jellyfin_url: $("#settings-jellyfin-url").value.trim(),
     jellyfin_library_root: $("#settings-jellyfin-library-root").value.trim(),
     jellyfin_user_id: $("#settings-jellyfin-user-id").value.trim(),
@@ -2842,6 +3004,15 @@ function initEvents() {
   document.querySelectorAll(".settings-tab").forEach((el) => {
     el.addEventListener("click", () => switchSettingsTab(el.dataset.settingsTab));
   });
+  const testRcloneBtn = $("#settings-test-rclone-btn");
+  if (testRcloneBtn) testRcloneBtn.addEventListener("click", testRcloneFromSettings);
+  const rcloneInput = $("#settings-rclone-remote");
+  if (rcloneInput) {
+    rcloneInput.addEventListener("input", (e) => {
+      recordRemoteSubpath(e.target.value);
+      syncRemoteChipsActive(e.target.value);
+    });
+  }
   const testJfBtn = $("#settings-test-jf-btn");
   if (testJfBtn) testJfBtn.addEventListener("click", testJellyfinFromSettings);
   const testNotifBtn = $("#settings-test-notif-btn");

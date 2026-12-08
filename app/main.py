@@ -207,6 +207,7 @@ class PinRequest(BaseModel):
 class SettingsUpdateRequest(BaseModel):
     # Connections
     rclone_remote: str | None = None
+    rclone_remote_subpaths: dict[str, str] | None = None
     jellyfin_url: str | None = None
     jellyfin_library_root: str | None = None
     jellyfin_user_id: str | None = None
@@ -239,6 +240,10 @@ class SettingsUpdateRequest(BaseModel):
 class JellyfinTestRequest(BaseModel):
     jellyfin_url: str | None = None
     jellyfin_api_key: str | None = None
+
+
+class RcloneTestRequest(BaseModel):
+    rclone_remote: str
 
 
 class BwLimitUpdateRequest(BaseModel):
@@ -812,12 +817,41 @@ async def list_rclone_remotes() -> dict:
     return await rclone_client.list_remotes()
 
 
+@app.post("/api/settings/test-rclone")
+async def test_rclone_settings(payload: RcloneTestRequest) -> dict:
+    try:
+        return await rclone_client.list_remote_dirs(payload.rclone_remote)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.post("/api/settings/test-jellyfin")
 async def test_jellyfin_settings(payload: JellyfinTestRequest | None = None) -> dict:
     url_ovr = payload.jellyfin_url.strip().rstrip("/") if (payload and payload.jellyfin_url is not None and payload.jellyfin_url.strip()) else None
     key_ovr = payload.jellyfin_api_key.strip() if (payload and payload.jellyfin_api_key is not None and payload.jellyfin_api_key.strip()) else None
     jf_status = await jellyfin_client.test_connection(url_override=url_ovr, api_key_override=key_ovr)
     return {"jellyfin_status": jf_status}
+
+
+def _load_rclone_remote_subpaths() -> dict[str, str]:
+    raw = db.get_setting_raw("rclone_remote_subpaths") or ""
+    subpaths: dict[str, str] = {}
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                for k, v in parsed.items():
+                    if isinstance(k, str) and ":" in k and isinstance(v, str):
+                        prefix = f"{k.split(':', 1)[0].strip()}:"
+                        if prefix != ":":
+                            subpaths[prefix] = v.strip().rstrip("/")
+        except json.JSONDecodeError:
+            pass
+    if settings.rclone_remote and ":" in settings.rclone_remote:
+        remote_name, subpath = settings.rclone_remote.split(":", 1)
+        if remote_name.strip():
+            subpaths[f"{remote_name.strip()}:"] = subpath.strip().rstrip("/")
+    return subpaths
 
 
 @app.get("/api/settings")
@@ -830,6 +864,7 @@ async def get_settings() -> dict:
     rclone_info = await rclone_client.list_remotes()
     return {
         "rclone_remote": settings.rclone_remote,
+        "rclone_remote_subpaths": _load_rclone_remote_subpaths(),
         "rclone_config_exists": rclone_info["config_exists"],
         "rclone_config_path": rclone_info["config_path"],
         "rclone_remotes": rclone_info["remotes"],
@@ -877,6 +912,21 @@ async def update_settings(payload: SettingsUpdateRequest, request: Request) -> R
         if cleaned_remote and ":" not in cleaned_remote:
             raise HTTPException(status_code=400, detail="rclone_remote must include a remote prefix (e.g. gdrive:Media)")
         updates["rclone_remote"] = cleaned_remote
+
+    if payload.rclone_remote_subpaths is not None or payload.rclone_remote is not None:
+        merged_subpaths = _load_rclone_remote_subpaths()
+        if payload.rclone_remote_subpaths is not None:
+            for k, v in payload.rclone_remote_subpaths.items():
+                if isinstance(k, str) and ":" in k and isinstance(v, str):
+                    prefix = f"{k.split(':', 1)[0].strip()}:"
+                    if prefix != ":":
+                        merged_subpaths[prefix] = v.strip().rstrip("/")
+        effective_remote = updates.get("rclone_remote", settings.rclone_remote)
+        if effective_remote and ":" in effective_remote:
+            r_name, r_sub = effective_remote.split(":", 1)
+            if r_name.strip():
+                merged_subpaths[f"{r_name.strip()}:"] = r_sub.strip().rstrip("/")
+        updates["rclone_remote_subpaths"] = json.dumps(merged_subpaths, separators=(",", ":"))
 
     if payload.jellyfin_url is not None:
         cleaned_url = payload.jellyfin_url.strip().rstrip("/")

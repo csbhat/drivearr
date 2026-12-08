@@ -225,3 +225,106 @@ def test_rclone_validate_remote_path_requires_config(tmp_path: Path, monkeypatch
             pass
     finally:
         cfg_mod.settings = old_settings
+
+
+def test_rclone_list_remote_dirs_and_subpath_persistence(tmp_path: Path, monkeypatch) -> None:
+    cfg_dir = tmp_path / "config"
+    media_dir = tmp_path / "media"
+    (media_dir / "movies").mkdir(parents=True)
+    (media_dir / "tv").mkdir(parents=True)
+    rclone_dir = cfg_dir / "rclone"
+    rclone_dir.mkdir(parents=True)
+    (rclone_dir / "rclone.conf").write_text("[gdrive]\ntype = drive\n[onedrive]\ntype = onedrive\n", encoding="utf-8")
+
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+    monkeypatch.setenv("RCLONE_CONFIG", str(rclone_dir / "rclone.conf"))
+    monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
+    monkeypatch.setenv("RCLONE_REMOTE", "gdrive:Entertainment")
+    monkeypatch.setenv("ADMIN_PASSWORD", "")
+
+    import app.main as main_mod
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    main_mod.settings.reload_env()
+    test_db = Database(cfg_dir / "drivearr.db")
+    monkeypatch.setattr(main_mod, "scheduler", AsyncIOScheduler(timezone="UTC"))
+    main_mod.settings.bind_db(test_db)
+    main_mod.db = test_db
+    main_mod.jellyfin_client.db = test_db
+    main_mod.rclone_client.db = test_db
+    main_mod.poster_service.db = test_db
+    main_mod.rotator.db = test_db
+
+    async def fake_run(cmd: str, *args: str) -> tuple[int, str, str]:
+        if cmd == "listremotes":
+            return 0, "gdrive:\nonedrive:\n", ""
+        if cmd == "lsd":
+            target = args[0]
+            if target == "gdrive:Entertainment":
+                return (
+                    0,
+                    "          -1 2026-06-23 02:24:46        -1 Movies\n"
+                    "          -1 2026-06-23 03:48:59        -1 Shows\n"
+                    "          -1 2026-06-23 02:24:51        -1 TV Extras\n",
+                    "",
+                )
+            return (
+                3,
+                "",
+                "2026/12/09 02:34:59 ERROR : error listing: directory not found\n"
+                "2026/12/09 02:34:59 NOTICE: Failed to lsd with 2 errors: last error was: directory not found\n",
+            )
+        return 0, "", ""
+
+    monkeypatch.setattr(main_mod.rclone_client, "_run", fake_run)
+
+    try:
+        with TestClient(main_mod.app) as client:
+            # Verify initial subpath map seeded from saved rclone_remote
+            s0 = client.get("/api/settings").json()
+            assert s0["rclone_remote_subpaths"] == {"gdrive:": "Entertainment"}
+
+            # Persist multiple per-remote subpaths
+            res_save = client.post(
+                "/api/settings",
+                json={
+                    "rclone_remote": "onedrive:Backup/Media",
+                    "rclone_remote_subpaths": {
+                        "gdrive:": "Entertainment",
+                        "onedrive:": "Backup/Media",
+                    },
+                },
+            )
+            assert res_save.status_code == 200
+            s1 = client.get("/api/settings").json()
+            assert s1["rclone_remote"] == "onedrive:Backup/Media"
+            assert s1["rclone_remote_subpaths"] == {
+                "gdrive:": "Entertainment",
+                "onedrive:": "Backup/Media",
+            }
+
+            # Test /api/settings/test-rclone success
+            res_ok = client.post("/api/settings/test-rclone", json={"rclone_remote": "gdrive:Entertainment/"})
+            assert res_ok.status_code == 200
+            assert res_ok.json() == {
+                "ok": True,
+                "remote_root": "gdrive:Entertainment",
+                "folders": ["Movies", "Shows", "TV Extras"],
+                "error": None,
+            }
+
+            # Test /api/settings/test-rclone missing directory
+            res_err = client.post("/api/settings/test-rclone", json={"rclone_remote": "onedrive:Missing"})
+            assert res_err.status_code == 200
+            err_body = res_err.json()
+            assert err_body["ok"] is False
+            assert err_body["folders"] == []
+            assert "directory not found" in err_body["error"]
+
+            # Invalid syntax returns 400
+            assert client.post("/api/settings/test-rclone", json={"rclone_remote": "no-colon"}).status_code == 400
+    finally:
+        main_mod.settings.bind_db(None)
+        test_db.close()

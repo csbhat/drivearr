@@ -27,6 +27,8 @@ POSTER_FILENAMES_PRIORITY = (
     "folder.png",
     "folder.webp",
 )
+_LSD_LINE_RE = re.compile(r"^\s*-?\d+\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+-?\d+\s+(.+?)\s*$")
+_RCLONE_LOG_PREFIX_RE = re.compile(r"^\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}\s+(?:ERROR|NOTICE|CRITICAL|WARNING)\s*:\s*")
 
 
 def is_ignored_filename(name: str) -> bool:
@@ -251,6 +253,62 @@ class RcloneClient:
             "config_path": str(cfg_path),
             "remotes": remotes,
             "error": error,
+        }
+
+    async def list_remote_dirs(self, remote_root: str) -> dict[str, Any]:
+        """Run `rclone lsd` on a candidate remote root and return subdirectories or a clean error."""
+        cleaned = remote_root.strip().rstrip("/")
+        if not cleaned or ":" not in cleaned or cleaned.startswith("-"):
+            raise ValueError("rclone remote root must include a remote prefix (e.g. gdrive:Media)")
+
+        cfg_path = settings.rclone_config_path
+        if not cfg_path.is_file():
+            return {
+                "ok": False,
+                "remote_root": cleaned,
+                "folders": [],
+                "error": f"rclone.conf not found at {cfg_path}",
+            }
+
+        try:
+            rc, stdout, stderr = await asyncio.wait_for(self._run("lsd", cleaned), timeout=20.0)
+        except asyncio.TimeoutError:
+            return {
+                "ok": False,
+                "remote_root": cleaned,
+                "folders": [],
+                "error": f"Timed out listing folders for {cleaned}",
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "remote_root": cleaned,
+                "folders": [],
+                "error": str(exc),
+            }
+
+        if rc != 0:
+            err_lines = [_RCLONE_LOG_PREFIX_RE.sub("", line.strip()) for line in stderr.splitlines() if line.strip()]
+            err_msg = next((line for line in err_lines if not line.startswith("Failed to lsd")), "") or (
+                err_lines[-1] if err_lines else f"rclone lsd failed (exit {rc})"
+            )
+            return {
+                "ok": False,
+                "remote_root": cleaned,
+                "folders": [],
+                "error": err_msg,
+            }
+
+        folders: list[str] = []
+        for line in stdout.splitlines():
+            match = _LSD_LINE_RE.match(line)
+            if match:
+                folders.append(match.group(1).strip())
+        return {
+            "ok": True,
+            "remote_root": cleaned,
+            "folders": folders,
+            "error": None,
         }
 
     def is_cancelled(self, job_id: str | None) -> bool:
