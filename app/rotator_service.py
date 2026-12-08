@@ -699,6 +699,151 @@ class RotatorService:
         results.sort(key=lambda x: x["display_title"].lower())
         return results
 
+    def _resolve_target_drive_folder_name(self, raw_target: str, media_type: str) -> str:
+        raw = (raw_target or "").strip().rstrip("/")
+        if not raw:
+            raise ValueError("target_drive_folder cannot be empty")
+        remote_subdir = MEDIA_TYPE_MAP[media_type]["remote_subdir"]
+        prefix = f"{settings.rclone_remote}/{remote_subdir}/"
+        if settings.rclone_remote and raw.startswith(prefix):
+            raw = raw[len(prefix) :]
+        return self._validate_folder_name(raw, "target_drive_folder")
+
+    async def _link_existing_drive_export(
+        self,
+        *,
+        local_folder_name: str,
+        resolved_local: Path,
+        media_type: str,
+        post_action: str,
+        resolved_expires: str | None,
+        pinned: bool,
+        target_drive_folder: str | None,
+        summary: dict[str, Any],
+    ) -> dict[str, Any]:
+        remote_subdir = MEDIA_TYPE_MAP[media_type]["remote_subdir"]
+        link_folder_name = (
+            self._resolve_target_drive_folder_name(target_drive_folder, media_type)
+            if (target_drive_folder and target_drive_folder.strip())
+            else local_folder_name
+        )
+        remote_path = self._validate_remote_path(
+            f"{settings.rclone_remote}/{remote_subdir}/{link_folder_name}",
+            media_type,
+        )
+        self.rclone.validate_remote_child_path(remote_path)
+
+        # Verify existing Drive folder via rclone lsjson (no upload invoked)
+        if post_action == "delete_local":
+            try:
+                ok, verify_msg = await self.rclone.verify_local_backed_up_on_remote(resolved_local, remote_path)
+            except Exception as exc:
+                raise ValueError(f"Drive verification failed (local copy preserved): {exc}") from exc
+            if not ok:
+                raise ValueError(f"Drive verification failed (local copy preserved): {verify_msg}")
+        else:
+            try:
+                remote_files = await self.rclone.list_remote_files(remote_path)
+            except Exception as exc:
+                raise ValueError(f"Drive folder verification failed for '{link_folder_name}': {exc}") from exc
+            if not remote_files:
+                raise ValueError(f"No non-empty files found on remote '{remote_path}'")
+
+        now_iso = utc_now_iso()
+        local_str = str(resolved_local) if post_action != "delete_local" else None
+        self.db.upsert_media_metadata(
+            cache_key=make_cache_key(media_type, link_folder_name),
+            media_type=media_type,
+            folder_name=link_folder_name,
+            local_path=local_str,
+            remote_path=remote_path,
+        )
+        if link_folder_name != local_folder_name:
+            self.db.upsert_media_metadata(
+                cache_key=make_cache_key(media_type, local_folder_name),
+                media_type=media_type,
+                folder_name=local_folder_name,
+                local_path=local_str,
+                remote_path=remote_path,
+            )
+
+        if post_action == "keep_rotation":
+            existing_rot = self.db.get_active_by_local_path(str(resolved_local))
+            if existing_rot:
+                self.db.update_rotation(
+                    existing_rot["id"],
+                    remote_path=remote_path,
+                    expires_at=resolved_expires,
+                    pinned=1 if pinned else 0,
+                    size_bytes=summary["total_bytes"],
+                    last_error=None,
+                )
+            else:
+                self.db.create_rotation(
+                    media_type=media_type,
+                    title=clean_display_title(local_folder_name),
+                    folder_name=local_folder_name,
+                    remote_path=remote_path,
+                    local_path=str(resolved_local),
+                    jellyfin_path=f"{self._jellyfin_subdir(media_type)}/{local_folder_name}",
+                    expires_at=resolved_expires,
+                    pinned=pinned,
+                    status="active",
+                    size_bytes=summary["total_bytes"],
+                    adopted=True,
+                    progress_text=f"Linked existing Drive copy ({link_folder_name})",
+                )
+            await self.sync_leaving_soon()
+            done_label = f"Linked existing Drive copy ({link_folder_name}) · Kept in rotation"
+        elif post_action == "delete_local":
+            await self.posters.snapshot_before_delete(
+                media_type=media_type,
+                folder_name=local_folder_name,
+                local_path=resolved_local,
+                remote_path=remote_path,
+                jellyfin_path=f"{self._jellyfin_subdir(media_type)}/{local_folder_name}",
+            )
+            if resolved_local.exists():
+                await asyncio.to_thread(shutil.rmtree, resolved_local)
+            existing_rot = self.db.get_active_by_local_path(str(resolved_local))
+            if existing_rot:
+                self.db.update_rotation(
+                    existing_rot["id"],
+                    status="removed",
+                    removed_at=now_iso,
+                    progress_text="Linked existing Drive copy & deleted locally",
+                    last_error=None,
+                )
+                await self.sync_leaving_soon()
+            await self.jellyfin.refresh_library()
+            done_label = f"Verified existing Drive copy ({link_folder_name}) · Deleted locally"
+        else:
+            done_label = f"Linked existing Drive copy ({link_folder_name}) (kept local)"
+
+        row = self.db.create_export(
+            media_type=media_type,
+            title=clean_display_title(local_folder_name),
+            folder_name=local_folder_name,
+            local_path=str(resolved_local),
+            remote_path=remote_path,
+            post_action=post_action,
+            expires_at=resolved_expires,
+            pinned=pinned if post_action == "keep_rotation" else False,
+            size_bytes=summary["total_bytes"],
+            status="completed",
+            progress_text=done_label,
+            progress_json=None,
+        )
+        completed = self.db.update_export(
+            row["id"],
+            verified_remote=1,
+            completed_at=now_iso,
+            last_error=None,
+        ) or row
+        title = clean_display_title(local_folder_name)
+        self._log("success", "export", f"Linked existing Drive copy: {title}", f"{remote_path} · {done_label}")
+        return self.enrich_export(completed)
+
     async def start_export(
         self,
         *,
@@ -708,12 +853,16 @@ class RotatorService:
         ttl_days: int | None = None,
         expires_at: str | None = None,
         pinned: bool = False,
+        conflict_mode: str = "separate",
+        target_drive_folder: str | None = None,
         replace_remote_folder: str | None = None,
     ) -> dict[str, Any]:
         if media_type not in MEDIA_TYPE_MAP:
             raise ValueError(f"Unsupported media_type: {media_type}")
         if post_action not in {"keep_local", "keep_rotation", "delete_local"}:
             raise ValueError(f"Unsupported post_action: {post_action}")
+        if conflict_mode not in {"separate", "replace", "link"}:
+            raise ValueError(f"Unsupported conflict_mode: {conflict_mode}")
         if "/" in local_folder_name or local_folder_name in {"", ".", ".."}:
             raise ValueError("Invalid local_folder_name")
 
@@ -728,10 +877,37 @@ class RotatorService:
         if active_rot and active_rot["status"] in {"importing", "removing"}:
             raise ValueError(f"'{local_folder_name}' is currently '{active_rot['status']}'")
 
+        summary = await asyncio.to_thread(inspect_local_folder, resolved_local)
+        if summary["total_files"] <= 0:
+            raise ValueError(f"No exportable files found in '{local_folder_name}' (excluding .partial and junk)")
+
+        resolved_expires = (
+            compute_expires_at(ttl_days=ttl_days, expires_at=expires_at, pinned=pinned)
+            if post_action == "keep_rotation"
+            else None
+        )
+
+        effective_mode = conflict_mode
+        if effective_mode == "separate" and replace_remote_folder and replace_remote_folder.strip():
+            effective_mode = "replace"
+
+        if effective_mode == "link":
+            return await self._link_existing_drive_export(
+                local_folder_name=local_folder_name,
+                resolved_local=resolved_local,
+                media_type=media_type,
+                post_action=post_action,
+                resolved_expires=resolved_expires,
+                pinned=pinned,
+                target_drive_folder=target_drive_folder or replace_remote_folder,
+                summary=summary,
+            )
+
         remote_subdir = MEDIA_TYPE_MAP[media_type]["remote_subdir"]
         clean_replace: str | None = None
-        if replace_remote_folder and replace_remote_folder.strip():
-            candidate = self._validate_folder_name(replace_remote_folder, "replace_remote_folder")
+        replace_candidate_raw = (target_drive_folder or replace_remote_folder or "").strip()
+        if effective_mode == "replace" and replace_candidate_raw:
+            candidate = self._resolve_target_drive_folder_name(replace_candidate_raw, media_type)
             if candidate != local_folder_name:
                 replace_remote_path = self._validate_remote_path(
                     f"{settings.rclone_remote}/{remote_subdir}/{candidate}",
@@ -750,16 +926,7 @@ class RotatorService:
                         )
                 clean_replace = candidate
 
-        summary = await asyncio.to_thread(inspect_local_folder, resolved_local)
-        if summary["total_files"] <= 0:
-            raise ValueError(f"No exportable files found in '{local_folder_name}' (excluding .partial and junk)")
-
         remote_path = f"{settings.rclone_remote}/{remote_subdir}/{local_folder_name}"
-        resolved_expires = (
-            compute_expires_at(ttl_days=ttl_days, expires_at=expires_at, pinned=pinned)
-            if post_action == "keep_rotation"
-            else None
-        )
         initial_progress = {
             "bytes_transferred": 0,
             "total_bytes": summary["total_bytes"],

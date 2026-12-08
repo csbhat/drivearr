@@ -238,23 +238,27 @@
               <input type="radio" name="export-conflict-mode" id="export-mode-replace" value="replace" />
               <span>Replace existing Drive folder</span>
             </label>
-            <select id="export-replace-select" class="sort-select export-replace-select hidden" aria-label="Select Drive folder to replace"></select>
+            <label class="conflict-radio-label">
+              <input type="radio" name="export-conflict-mode" id="export-mode-link" value="link" />
+              <span>Link existing Drive copy (skip upload)</span>
+            </label>
+            <select id="export-replace-select" class="sort-select export-replace-select hidden" aria-label="Select existing Drive folder"></select>
           </div>
         </div>
 
-        <label class="field-label">After verified upload:</label>
+        <label class="field-label" id="export-post-action-label">After verified upload:</label>
         <div class="export-options" id="export-post-options">
           <button class="preset-btn active" data-action="keep_local" type="button">
             Keep Local
-            <span class="preset-desc">Back up to Drive and keep local files untouched</span>
+            <span class="preset-desc" id="export-desc-keep-local">Back up to Drive and keep local files untouched</span>
           </button>
           <button class="preset-btn" data-action="keep_rotation" type="button">
             Keep in Rotation with TTL
-            <span class="preset-desc">Back up to Drive and auto-expire local copy after TTL</span>
+            <span class="preset-desc" id="export-desc-keep-rotation">Back up to Drive and auto-expire local copy after TTL</span>
           </button>
           <button class="preset-btn" data-action="delete_local" type="button">
             Delete Local After Verified Upload
-            <span class="preset-desc">Verify every file size on Drive via lsjson, then remove local copy</span>
+            <span class="preset-desc" id="export-desc-delete-local">Verify every file size on Drive via lsjson, then remove local copy</span>
           </button>
         </div>
 

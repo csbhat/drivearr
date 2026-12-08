@@ -281,6 +281,8 @@ class ExportRequest(BaseModel):
     ttl_days: int | None = Field(default=None, ge=1, le=3650)
     expires_at: str | None = None
     pinned: bool = False
+    conflict_mode: Literal["separate", "replace", "link"] = "separate"
+    target_drive_folder: str | None = None
     replace_remote_folder: str | None = None
 
 
@@ -428,6 +430,8 @@ async def start_export(payload: ExportRequest) -> dict:
             ttl_days=payload.ttl_days,
             expires_at=payload.expires_at,
             pinned=payload.pinned,
+            conflict_mode=payload.conflict_mode,
+            target_drive_folder=payload.target_drive_folder,
             replace_remote_folder=payload.replace_remote_folder,
         )
         return {"item": item}

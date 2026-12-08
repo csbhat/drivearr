@@ -2125,6 +2125,8 @@ function openBulkExportModal(selected) {
   }
   const matchesBox = $("#export-matches-box");
   if (matchesBox) matchesBox.classList.add("hidden");
+  state.exportReplaceMode = "separate";
+  updateExportModalModeUI();
 
   document.querySelectorAll("#export-post-options .preset-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.action === "keep_local");
@@ -2156,6 +2158,71 @@ function shouldDefaultSeparateExport(localItem, matchedDriveItem) {
   return Boolean(localRes && matchRes && localRes !== matchRes);
 }
 
+function getSelectedExportMatchFolder(item) {
+  const matches = Array.isArray(item?.drive_matches) ? item.drive_matches : [];
+  if (!matches.length) return "";
+  const replaceSelect = $("#export-replace-select");
+  return (replaceSelect && replaceSelect.value) || matches[0].folder_name || "";
+}
+
+function resolveMatchedRemotePath(item, folderName) {
+  const base = String(item?.target_remote_path || "");
+  if (!base || !folderName) return base;
+  const idx = base.lastIndexOf("/");
+  return idx >= 0 ? `${base.slice(0, idx + 1)}${folderName}` : base;
+}
+
+function updateExportModalModeUI() {
+  const item = state.exportTarget;
+  const isSingle = Boolean(item && !item.bulk);
+  const matches = isSingle && Array.isArray(item.drive_matches) ? item.drive_matches : [];
+  const mode = matches.length > 0 ? state.exportReplaceMode : "separate";
+  const isLink = mode === "link";
+
+  const replaceSelect = $("#export-replace-select");
+  if (replaceSelect) {
+    replaceSelect.disabled = mode === "separate";
+  }
+
+  if (isSingle) {
+    if (isLink) {
+      const targetFolder = getSelectedExportMatchFolder(item) || item.folder_name;
+      const targetRemote = resolveMatchedRemotePath(item, targetFolder);
+      $("#export-subpath").textContent = `${item.local_path} (${formatBytes(item.size_bytes)}) ↔ ${targetRemote} (skip upload)`;
+    } else {
+      $("#export-subpath").textContent = `${item.local_path} (${formatBytes(item.size_bytes)}) → ${item.target_remote_path}`;
+    }
+  }
+
+  const postLabel = $("#export-post-action-label");
+  if (postLabel) {
+    postLabel.textContent = isLink ? "After linking existing Drive copy:" : "After verified upload:";
+  }
+  const keepLocalDesc = $("#export-desc-keep-local");
+  if (keepLocalDesc) {
+    keepLocalDesc.textContent = isLink
+      ? "Link existing Drive backup and keep local files untouched"
+      : "Back up to Drive and keep local files untouched";
+  }
+  const keepRotDesc = $("#export-desc-keep-rotation");
+  if (keepRotDesc) {
+    keepRotDesc.textContent = isLink
+      ? "Link existing Drive copy and auto-expire local copy after TTL"
+      : "Back up to Drive and auto-expire local copy after TTL";
+  }
+  const delDesc = $("#export-desc-delete-local");
+  if (delDesc) {
+    delDesc.textContent = isLink
+      ? "Verify existing Drive copy via lsjson, then remove local copy"
+      : "Verify every file size on Drive via lsjson, then remove local copy";
+  }
+
+  const confirmBtn = $("#export-confirm-btn");
+  if (confirmBtn) {
+    confirmBtn.textContent = isLink ? "Link Existing" : "Start Export";
+  }
+}
+
 function openExportModal(item) {
   state.exportTarget = item;
   state.exportPostAction = "keep_local";
@@ -2170,6 +2237,7 @@ function openExportModal(item) {
   const replaceSelect = $("#export-replace-select");
   const sepRadio = $("#export-mode-separate");
   const repRadio = $("#export-mode-replace");
+  const linkRadio = $("#export-mode-link");
 
   if (matches.length > 0 && matchesBox && matchesList && replaceSelect && sepRadio && repRadio) {
     matchesList.innerHTML = "";
@@ -2192,13 +2260,14 @@ function openExportModal(item) {
     state.exportReplaceMode = defaultSeparate ? "separate" : "replace";
     sepRadio.checked = state.exportReplaceMode === "separate";
     repRadio.checked = state.exportReplaceMode === "replace";
+    if (linkRadio) linkRadio.checked = state.exportReplaceMode === "link";
     replaceSelect.classList.toggle("hidden", matches.length <= 1);
-    replaceSelect.disabled = state.exportReplaceMode !== "replace";
     matchesBox.classList.remove("hidden");
   } else if (matchesBox) {
     state.exportReplaceMode = "separate";
     matchesBox.classList.add("hidden");
   }
+  updateExportModalModeUI();
 
   const warn = $("#export-drive-warning");
   const notes = [];
@@ -2297,29 +2366,43 @@ async function confirmExportModal() {
         media_type: item.media_type,
       };
       const matches = Array.isArray(item.drive_matches) ? item.drive_matches : [];
-      if (matches.length > 0 && state.exportReplaceMode === "replace") {
-        const replaceSelect = $("#export-replace-select");
-        singlePayload.replace_remote_folder =
-          (replaceSelect && replaceSelect.value) || matches[0].folder_name;
+      if (matches.length > 0) {
+        singlePayload.conflict_mode = state.exportReplaceMode;
+        const selectedMatch = getSelectedExportMatchFolder(item);
+        if (state.exportReplaceMode === "replace") {
+          singlePayload.replace_remote_folder = selectedMatch;
+          singlePayload.target_drive_folder = selectedMatch;
+        } else if (state.exportReplaceMode === "link") {
+          singlePayload.target_drive_folder = selectedMatch;
+        }
       }
       const res = await api("/api/exports", {
         method: "POST",
         body: JSON.stringify(singlePayload),
       });
       const created = res.item;
-      toast(`Started exporting "${item.display_title}" to Drive`);
+      const isLinked = singlePayload.conflict_mode === "link" || (created && created.status === "completed");
+      toast(
+        isLinked
+          ? `Linked "${item.display_title}" to existing Drive copy`
+          : `Started exporting "${item.display_title}" to Drive`
+      );
       closeExportModal();
 
-      if (created) {
-        item.export_job = created;
-        const card = document.getElementById(localCardId(item.local_path));
-        if (card) {
-          card.dataset.exportId = String(created.id);
-          patchExportDom(created);
+      if (isLinked) {
+        await Promise.all([loadLocalLibrary(false), loadRotations(), loadHealth()]);
+      } else {
+        if (created) {
+          item.export_job = created;
+          const card = document.getElementById(localCardId(item.local_path));
+          if (card) {
+            card.dataset.exportId = String(created.id);
+            patchExportDom(created);
+          }
         }
+        syncPolling();
+        await loadHealth();
       }
-      syncPolling();
-      await loadHealth();
     }
   } catch (err) {
     toast(err.message, "error");
@@ -2859,19 +2942,20 @@ function initEvents() {
   $("#export-modal-close").addEventListener("click", closeExportModal);
   $("#export-cancel-btn").addEventListener("click", closeExportModal);
   $("#export-confirm-btn").addEventListener("click", confirmExportModal);
-  ["export-mode-separate", "export-mode-replace"].forEach((id) => {
+  ["export-mode-separate", "export-mode-replace", "export-mode-link"].forEach((id) => {
     const radio = $(`#${id}`);
     if (radio) {
       radio.addEventListener("change", (e) => {
         if (!e.target.checked) return;
         state.exportReplaceMode = e.target.value;
-        const replaceSelect = $("#export-replace-select");
-        if (replaceSelect) {
-          replaceSelect.disabled = state.exportReplaceMode !== "replace";
-        }
+        updateExportModalModeUI();
       });
     }
   });
+  const replaceSelectEl = $("#export-replace-select");
+  if (replaceSelectEl) {
+    replaceSelectEl.addEventListener("change", () => updateExportModalModeUI());
+  }
 
   $("#ttl-modal-close").addEventListener("click", closeTtlModal);
   $("#ttl-cancel-btn").addEventListener("click", closeTtlModal);

@@ -344,3 +344,187 @@ def test_rclone_list_remote_dirs_and_subpath_persistence(tmp_path: Path, monkeyp
     finally:
         main_mod.settings.bind_db(None)
         test_db.close()
+
+
+def test_export_conflict_mode_link(tmp_path: Path, monkeypatch) -> None:
+    cfg_dir = tmp_path / "config"
+    media_dir = tmp_path / "media"
+    movie_a = media_dir / "movies" / "Arrival (2016)"
+    movie_b = media_dir / "movies" / "Dune (2021)"
+    movie_a.mkdir(parents=True)
+    movie_b.mkdir(parents=True)
+    (media_dir / "tv").mkdir(parents=True)
+
+    payload_a = b"video-bytes-arrival-12345"
+    payload_b = b"video-bytes-dune-67890"
+    (movie_a / "Arrival (2016).mkv").write_bytes(payload_a)
+    (movie_b / "Dune (2021).mkv").write_bytes(payload_b)
+
+    rclone_dir = cfg_dir / "rclone"
+    rclone_dir.mkdir(parents=True)
+    (rclone_dir / "rclone.conf").write_text("[remote_a]\ntype = drive\n", encoding="utf-8")
+
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+    monkeypatch.setenv("RCLONE_CONFIG", str(rclone_dir / "rclone.conf"))
+    monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
+    monkeypatch.setenv("RCLONE_REMOTE", "remote_a:Media")
+    monkeypatch.setenv("ADMIN_PASSWORD", "")
+
+    import json
+    import app.main as main_mod
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    main_mod.settings.reload_env()
+    test_db = Database(cfg_dir / "drivearr.db")
+    monkeypatch.setattr(main_mod, "scheduler", AsyncIOScheduler(timezone="UTC"))
+    main_mod.settings.bind_db(test_db)
+    main_mod.db = test_db
+    main_mod.jellyfin_client.db = test_db
+    main_mod.rclone_client.db = test_db
+    main_mod.poster_service.db = test_db
+    main_mod.rotator.db = test_db
+
+    upload_calls: list[tuple[str, ...]] = []
+    lsjson_targets: list[str] = []
+
+    async def fake_export_folder(*args, **kwargs):
+        upload_calls.append(tuple(str(a) for a in args))
+        raise AssertionError("export_folder must not be invoked when conflict_mode='link'")
+
+    async def fake_run(cmd: str, *args: str, **kwargs) -> tuple[int, str, str]:
+        if cmd in {"copy", "sync", "move"}:
+            upload_calls.append((cmd, *args))
+            raise AssertionError(f"rclone {cmd} must not be invoked when conflict_mode='link'")
+        if cmd == "lsjson":
+            target = args[-1]
+            lsjson_targets.append(target)
+            if target == "remote_a:Media/Movies/Arrival (2016) [1080p]":
+                return (
+                    0,
+                    json.dumps(
+                        [
+                            {
+                                "Path": "Arrival (2016) [1080p].mkv",
+                                "Name": "Arrival (2016) [1080p].mkv",
+                                "Size": len(payload_a) + 100,  # size mismatch for delete_local check
+                                "IsDir": False,
+                            }
+                        ]
+                    ),
+                    "",
+                )
+            if target == "remote_a:Media/Movies/Dune (2021) [4K]":
+                return (
+                    0,
+                    json.dumps(
+                        [
+                            {
+                                "Path": "Dune (2021).mkv",
+                                "Name": "Dune (2021).mkv",
+                                "Size": len(payload_b),
+                                "IsDir": False,
+                            }
+                        ]
+                    ),
+                    "",
+                )
+            return 3, "", "directory not found"
+        return 0, "", ""
+
+    async def fake_jf_test(*args, **kwargs):
+        return {"configured": False, "reachable": False, "authenticated": False}
+
+    async def fake_jf_refresh(*args, **kwargs):
+        return None
+
+    async def fake_jf_sync(*args, **kwargs):
+        return {"synced": False}
+
+    monkeypatch.setattr(main_mod.rclone_client, "export_folder", fake_export_folder)
+    monkeypatch.setattr(main_mod.rclone_client, "_run", fake_run)
+    monkeypatch.setattr(main_mod.jellyfin_client, "test_connection", fake_jf_test)
+    monkeypatch.setattr(main_mod.jellyfin_client, "refresh_library", fake_jf_refresh)
+    monkeypatch.setattr(main_mod.rotator, "sync_leaving_soon", fake_jf_sync)
+
+    try:
+        with TestClient(main_mod.app) as client:
+            # 1. keep_local links existing Drive folder without uploading
+            res_keep = client.post(
+                "/api/export",
+                json={
+                    "local_folder_name": "Arrival (2016)",
+                    "media_type": "movie",
+                    "post_action": "keep_local",
+                    "conflict_mode": "link",
+                    "target_drive_folder": "Arrival (2016) [1080p]",
+                },
+            )
+            assert res_keep.status_code == 200
+            exp_keep = res_keep.json()["item"]
+            assert exp_keep["status"] == "completed"
+            assert exp_keep["verified_remote"] == 1
+            assert exp_keep["remote_path"] == "remote_a:Media/Movies/Arrival (2016) [1080p]"
+            assert movie_a.is_dir()
+            assert upload_calls == []
+            assert "remote_a:Media/Movies/Arrival (2016) [1080p]" in lsjson_targets
+            meta = test_db.get_media_metadata(make_cache_key("movie", "Arrival (2016) [1080p]"))
+            assert meta is not None and meta["remote_path"] == "remote_a:Media/Movies/Arrival (2016) [1080p]"
+
+            # 2. keep_rotation records active rotation pointing to linked Drive folder
+            res_rot = client.post(
+                "/api/export",
+                json={
+                    "local_folder_name": "Arrival (2016)",
+                    "media_type": "movie",
+                    "post_action": "keep_rotation",
+                    "ttl_days": 30,
+                    "conflict_mode": "link",
+                    "target_drive_folder": "Arrival (2016) [1080p]",
+                },
+            )
+            assert res_rot.status_code == 200
+            rot_row = test_db.get_active_by_local_path(str(movie_a))
+            assert rot_row is not None
+            assert rot_row["remote_path"] == "remote_a:Media/Movies/Arrival (2016) [1080p]"
+            assert rot_row["expires_at"] is not None
+            assert upload_calls == []
+
+            # 3. delete_local refuses when Drive lsjson file/size verification fails
+            res_refuse = client.post(
+                "/api/export",
+                json={
+                    "local_folder_name": "Arrival (2016)",
+                    "media_type": "movie",
+                    "post_action": "delete_local",
+                    "conflict_mode": "link",
+                    "target_drive_folder": "Arrival (2016) [1080p]",
+                },
+            )
+            assert res_refuse.status_code == 400
+            assert "verification failed" in res_refuse.json()["detail"].lower()
+            assert (movie_a / "Arrival (2016).mkv").is_file()
+            assert upload_calls == []
+
+            # 4. delete_local succeeds when Drive lsjson verification passes (no upload invoked)
+            res_del = client.post(
+                "/api/export",
+                json={
+                    "local_folder_name": "Dune (2021)",
+                    "media_type": "movie",
+                    "post_action": "delete_local",
+                    "conflict_mode": "link",
+                    "target_drive_folder": "Dune (2021) [4K]",
+                },
+            )
+            assert res_del.status_code == 200
+            exp_del = res_del.json()["item"]
+            assert exp_del["status"] == "completed"
+            assert exp_del["verified_remote"] == 1
+            assert exp_del["remote_path"] == "remote_a:Media/Movies/Dune (2021) [4K]"
+            assert not movie_b.exists()
+            assert upload_calls == []
+    finally:
+        main_mod.settings.bind_db(None)
+        test_db.close()
