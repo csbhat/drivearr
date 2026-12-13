@@ -54,7 +54,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 def _compute_asset_version() -> str:
     h = hashlib.sha256()
-    for fname in ("styles.css", "app.js", "index.html", "login.html"):
+    for fname in ("styles.css", "app.js", "index.html", "login.html", "logo.svg"):
         fpath = STATIC_DIR / fname
         if fpath.is_file():
             h.update(fpath.read_bytes())
@@ -86,6 +86,7 @@ PUBLIC_PATHS = frozenset(
         "/api/auth/status",
         "/api/health",
         "/static/styles.css",
+        "/static/logo.svg",
         "/favicon.ico",
         "/favicon.png",
         "/favicon.svg",

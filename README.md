@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="app/static/logo.svg" alt="Drivearr Logo" width="72" height="72" />
+</p>
+
 # Drivearr
 
 **Drivearr** is a self-hosted media rotation manager for Jellyfin + rclone remotes (Google Drive, OneDrive, S3, or any rclone-supported backend). Keep your hot local `/media` library lean by browsing your cloud catalog, pulling titles down with configurable TTL expiration timers, pushing local titles up with size/count verification, syncing Jellyfin's *Leaving Soon* collection, and caching TMDB/Jellyfin artwork locally.

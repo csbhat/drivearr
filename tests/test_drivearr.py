@@ -186,9 +186,15 @@ def test_runtime_settings_and_auth_endpoints(tmp_path: Path, monkeypatch) -> Non
             assert s["admin_username"] == "manager"
             assert s["auth_enabled"] is True
 
-            # Clear cookie -> 401 on protected endpoint, then login with DB credentials
+            # Clear cookie -> 401 on protected endpoint, public static logo remains 200 OK
             client.cookies.clear()
             assert client.get("/api/settings").status_code == 401
+            res_logo_unauth = client.get("/static/logo.svg")
+            assert res_logo_unauth.status_code == 200
+            assert "image/svg+xml" in res_logo_unauth.headers.get("content-type", "")
+            res_login_page = client.get("/login")
+            assert res_login_page.status_code == 200
+            assert "/static/logo.svg" in res_login_page.text
             assert (
                 client.post(
                     "/api/login",
@@ -1285,11 +1291,21 @@ def test_static_asset_cache_busting_headers(tmp_path: Path, monkeypatch) -> None
             assert "no-cache" in res_idx.headers.get("cache-control", "")
             assert f'<script type="module" src="/static/app.js?v={main_mod._ASSET_VERSION}"' in res_idx.text
             assert f"/static/styles.css?v={main_mod._ASSET_VERSION}" in res_idx.text
+            assert f"/static/logo.svg?v={main_mod._ASSET_VERSION}" in res_idx.text
 
-            for asset in ("/static/app.js", "/static/js/state.js", "/static/js/api.js", "/static/js/dom.js"):
+            for asset in ("/static/app.js", "/static/js/state.js", "/static/js/api.js", "/static/js/dom.js", "/static/logo.svg"):
                 res_js = client.get(asset)
                 assert res_js.status_code == 200
                 assert "no-cache" in res_js.headers.get("cache-control", "")
+
+            import xml.etree.ElementTree as ET
+
+            logo_path = Path("app/static/logo.svg")
+            logo_bytes = logo_path.read_bytes()
+            assert len(logo_bytes) < 2048
+            root = ET.fromstring(logo_bytes.decode("utf-8"))
+            assert root.tag.endswith("svg")
+            assert root.attrib.get("viewBox") == "0 0 64 64"
     finally:
         main_mod.settings.bind_db(None)
         test_db.close()
