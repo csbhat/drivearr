@@ -448,13 +448,18 @@
             <p class="settings-hint" id="settings-jf-status"></p>
             <div class="settings-grid">
               <div>
-                <label class="field-label" for="settings-jellyfin-url">Jellyfin URL</label>
+                <label class="field-label" for="settings-jellyfin-url">Jellyfin URL (Container / API)</label>
                 <input type="url" id="settings-jellyfin-url" class="text-input" placeholder="http://jellyfin:8096" autocomplete="off" />
               </div>
               <div>
                 <label class="field-label" for="settings-jellyfin-library-root">Jellyfin Library Mount Root</label>
                 <input type="text" id="settings-jellyfin-library-root" class="text-input" placeholder="/media" autocomplete="off" />
               </div>
+            </div>
+            <div>
+              <label class="field-label" for="settings-jellyfin-public-url">Jellyfin Public URL (Watch links, optional)</label>
+              <input type="url" id="settings-jellyfin-public-url" class="text-input" placeholder="Auto (current host :8096)" autocomplete="off" />
+              <p class="settings-hint">Leave blank to automatically use your current browser hostname on port 8096 (works across both LAN and Tailscale).</p>
             </div>
             <div class="settings-grid">
               <div>

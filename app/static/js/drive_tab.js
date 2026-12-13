@@ -2,6 +2,7 @@ import { api } from "./api.js";
 import {
   $,
   appendTitleAndYear,
+  buildJellyfinItemUrl,
   catalogCardId,
   createCardCheckbox,
   createPosterThumb,
@@ -10,6 +11,7 @@ import {
   formatCountdown,
   makeBadge,
   makeButton,
+  makeLinkButton,
   scheduleScrollNavUpdate,
   setEmptyState,
   sortItems,
@@ -87,7 +89,16 @@ export function renderCatalog() {
     const titleRow = document.createElement("div");
     titleRow.className = "item-title-row";
 
-    appendTitleAndYear(titleRow, item.display_title, item.production_year);
+    const hasLocalForWatch =
+      item.local_status === "unmanaged_exact" ||
+      item.local_status === "unmanaged_similar" ||
+      (item.local_status === "managed" && item.rotation && item.rotation.status === "active");
+    const watchId = hasLocalForWatch
+      ? item.jellyfin_item_id || (item.rotation && item.rotation.jellyfin_item_id)
+      : null;
+    const watchUrl = watchId ? buildJellyfinItemUrl(watchId) : null;
+
+    appendTitleAndYear(titleRow, item.display_title, item.production_year, watchUrl);
 
     titleRow.appendChild(
       makeBadge(item.media_type === "movie" ? "Movie" : "TV Show", item.media_type === "movie" ? "badge-movie" : "badge-tv")
@@ -182,6 +193,9 @@ export function renderCatalog() {
 
     if (item.local_status === "managed") {
       if (item.rotation && item.rotation.status === "active") {
+        if (watchUrl) {
+          actions.appendChild(makeLinkButton("Watch", "btn-watch btn-sm", watchUrl, "Watch in Jellyfin"));
+        }
         actions.appendChild(
           makeButton("Manage", "btn-secondary btn-sm", () => ui.openExpiryModal(item.rotation))
         );
@@ -196,12 +210,18 @@ export function renderCatalog() {
         );
       }
     } else if (item.local_status === "unmanaged_exact") {
+      if (watchUrl) {
+        actions.appendChild(makeLinkButton("Watch", "btn-watch btn-sm", watchUrl, "Watch in Jellyfin"));
+      }
       actions.appendChild(
         makeButton("Add to Rotation", "btn-secondary btn-sm", () =>
           ui.openTtlModal({ mode: "adopt", item, localFolderName: item.matched_local_folders[0] })
         )
       );
     } else if (item.local_status === "unmanaged_similar") {
+      if (watchUrl) {
+        actions.appendChild(makeLinkButton("Watch", "btn-watch btn-sm", watchUrl, "Watch in Jellyfin"));
+      }
       actions.appendChild(
         makeButton("Adopt Local", "btn-secondary btn-sm", () =>
           ui.openTtlModal({ mode: "adopt", item, localFolderName: item.matched_local_folders[0] })

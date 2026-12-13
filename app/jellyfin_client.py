@@ -66,6 +66,7 @@ class JellyfinClient:
             "configured": bool(target_url and api_key),
             "reachable": False,
             "authenticated": False,
+            "server_id": None,
             "server_name": None,
             "version": None,
             "error": None,
@@ -79,6 +80,7 @@ class JellyfinClient:
                 if pub.status_code < 400:
                     result["reachable"] = True
                     data = pub.json()
+                    result["server_id"] = data.get("Id")
                     result["server_name"] = data.get("ServerName")
                     result["version"] = data.get("Version")
                 if not api_key:
@@ -92,6 +94,7 @@ class JellyfinClient:
                 if auth_resp.status_code == 200:
                     result["authenticated"] = True
                     data = auth_resp.json()
+                    result["server_id"] = data.get("Id") or result["server_id"]
                     result["server_name"] = data.get("ServerName") or result["server_name"]
                     result["version"] = data.get("Version") or result["version"]
                 else:

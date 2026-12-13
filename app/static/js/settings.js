@@ -52,6 +52,8 @@ export async function loadHealth() {
 
     state.rcloneRemote = data.rclone_remote || "";
     state.rcloneConfigured = Boolean(data.rclone_configured);
+    state.jellyfinPublicUrl = data.jellyfin_public_url || "";
+    state.jellyfinServerId = (data.jellyfin && data.jellyfin.server_id) || "";
     const subtitle = $("#header-subtitle");
     if (subtitle) {
       subtitle.textContent = `${state.rcloneRemote || "No remote configured"} → Jellyfin library rotation`;
@@ -237,6 +239,7 @@ export async function openSettingsModal(initialTab = "connections") {
       ? `Connected: ${data.jellyfin_status.server_name || "Jellyfin"} v${data.jellyfin_status.version || "?"}`
       : `Status: ${data.jellyfin_status.error || "Not configured"}`;
     $("#settings-jellyfin-url").value = data.jellyfin_url || "";
+    $("#settings-jellyfin-public-url").value = data.jellyfin_public_url || "";
     $("#settings-jellyfin-library-root").value = data.jellyfin_library_root || "/media";
     $("#settings-jellyfin-user-id").value = data.jellyfin_user_id || "";
     $("#settings-jf-key-badge").textContent = data.jellyfin_api_key_masked ? `(${data.jellyfin_api_key_masked})` : "(unset)";
@@ -424,6 +427,7 @@ export async function saveSettings() {
     rclone_remote: rcloneRemoteVal,
     rclone_remote_subpaths: rcloneSubpathsMap,
     jellyfin_url: $("#settings-jellyfin-url").value.trim(),
+    jellyfin_public_url: $("#settings-jellyfin-public-url").value.trim(),
     jellyfin_library_root: $("#settings-jellyfin-library-root").value.trim(),
     jellyfin_user_id: $("#settings-jellyfin-user-id").value.trim(),
     jellyfin_api_key: $("#settings-api-key").value.trim() || null,
@@ -462,7 +466,8 @@ export async function saveSettings() {
     if (res.jellyfin_status && !res.jellyfin_status.authenticated && payload.jellyfin_url) {
       toast(`Jellyfin: ${res.jellyfin_status.error || "Not authenticated"}`, "error");
     }
-    await Promise.all([loadHealth(), loadBwLimit(), loadAuthStatus(), ui.loadCatalog(true), ui.loadLocalLibrary(true)]);
+    await loadHealth();
+    await Promise.all([loadBwLimit(), loadAuthStatus(), ui.loadCatalog(true), ui.loadLocalLibrary(true)]);
   } catch (err) {
     toast(err.message, "error");
   } finally {

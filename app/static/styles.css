@@ -456,6 +456,21 @@ h1 {
   background: rgba(239, 68, 68, 0.28);
 }
 
+.btn-watch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  background: rgba(14, 165, 233, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+}
+
+.btn-watch:hover {
+  background: rgba(14, 165, 233, 0.28);
+  color: #e0f2fe;
+}
+
 .summary-bar {
   display: flex;
   flex-wrap: wrap;
@@ -537,6 +552,18 @@ h1 {
   font-size: 15px;
   font-weight: 650;
   word-break: break-word;
+}
+
+.item-title-link {
+  color: inherit;
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.item-title-link:hover {
+  color: #93c5fd;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .item-year {

@@ -98,6 +98,29 @@ export function makeButton(label, cls, onClick) {
   return btn;
 }
 
+export function makeLinkButton(label, cls, href, titleText = "") {
+  const link = document.createElement("a");
+  link.className = `btn ${cls}`.trim();
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = label;
+  if (titleText) link.title = titleText;
+  return link;
+}
+
+export function buildJellyfinItemUrl(itemId) {
+  if (!itemId) return null;
+  const rawPub = String(state.jellyfinPublicUrl || "").trim().replace(/\/+$/, "");
+  const safePub = /^https?:\/\//i.test(rawPub) ? rawPub : "";
+  const base = safePub || `${window.location.protocol}//${window.location.hostname}:8096`;
+  let url = `${base}/web/index.html#!/details?id=${encodeURIComponent(String(itemId))}`;
+  if (state.jellyfinServerId) {
+    url += `&serverId=${encodeURIComponent(String(state.jellyfinServerId))}`;
+  }
+  return url;
+}
+
 export function createPosterThumb(posterUrl, mediaType, title, showImage = true) {
   const wrap = document.createElement("div");
   wrap.className = "item-poster";
@@ -125,9 +148,19 @@ export function createPosterThumb(posterUrl, mediaType, title, showImage = true)
   return wrap;
 }
 
-export function appendTitleAndYear(titleRow, title, year) {
-  const titleEl = document.createElement("span");
-  titleEl.className = "item-title";
+export function appendTitleAndYear(titleRow, title, year, watchUrl = null) {
+  let titleEl;
+  if (watchUrl) {
+    titleEl = document.createElement("a");
+    titleEl.className = "item-title item-title-link";
+    titleEl.href = watchUrl;
+    titleEl.target = "_blank";
+    titleEl.rel = "noopener noreferrer";
+    titleEl.title = "Watch in Jellyfin";
+  } else {
+    titleEl = document.createElement("span");
+    titleEl.className = "item-title";
+  }
   titleEl.textContent = title;
   titleRow.appendChild(titleEl);
 

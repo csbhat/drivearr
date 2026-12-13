@@ -158,6 +158,7 @@ class Settings:
 
         # Environment bootstrap defaults (used unless overridden in DB settings)
         self._env_jellyfin_url: str = os.getenv("JELLYFIN_URL", "").strip().rstrip("/")
+        self._env_jellyfin_public_url: str = os.getenv("JELLYFIN_PUBLIC_URL", "").strip().rstrip("/")
         self._env_jellyfin_api_key: str = os.getenv("JELLYFIN_API_KEY", "").strip()
         self._env_jellyfin_user_id: str = os.getenv("JELLYFIN_USER_ID", "").strip()
         self._env_jellyfin_library_root: str = (os.getenv("JELLYFIN_LIBRARY_ROOT", "/media").strip() or "/media").rstrip("/")
@@ -229,6 +230,10 @@ class Settings:
     @property
     def jellyfin_url(self) -> str:
         return self._get_str("jellyfin_url", self._env_jellyfin_url).strip().rstrip("/")
+
+    @property
+    def jellyfin_public_url(self) -> str:
+        return self._get_str("jellyfin_public_url", self._env_jellyfin_public_url).strip().rstrip("/")
 
     @property
     def jellyfin_api_key(self) -> str:

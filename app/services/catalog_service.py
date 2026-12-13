@@ -155,15 +155,17 @@ class CatalogService:
             or folder_year
         )
         overview = (jf_item.get("Overview") if jf_item else None) or (meta.get("overview") if meta else None)
-        jellyfin_item_id = (
-            (str(jf_item["Id"]) if jf_item and jf_item.get("Id") else None)
-            or (meta.get("jellyfin_item_id") if meta else None)
-        )
+        has_local_dir = bool(local_path and Path(local_path).is_dir())
+        if jf_item and jf_item.get("Id"):
+            jellyfin_item_id: str | None = str(jf_item["Id"])
+        elif has_local_dir and not jf_items and meta and meta.get("jellyfin_item_id"):
+            jellyfin_item_id = str(meta["jellyfin_item_id"])
+        else:
+            jellyfin_item_id = None
 
         cached_file = self._c.posters.resolve_cached_file(meta)
         has_jf_img = bool(jf_item and jf_item.get("ImageTags", {}).get("Primary"))
         effective_art_rel = artwork_rel or (meta.get("remote_artwork_rel") if meta else None)
-        has_local_dir = bool(local_path and Path(local_path).is_dir())
         has_tmdb = bool(settings.tmdb_api_key)
         cached_none = bool(meta and meta.get("poster_source") == "none" and not cached_file)
 

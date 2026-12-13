@@ -35,6 +35,8 @@ export const state = {
   activeTab: "local",
   rcloneRemote: "",
   rcloneConfigured: false,
+  jellyfinPublicUrl: "",
+  jellyfinServerId: "",
   catalogType: "all",
   catalogStatus: "all",
   catalogQuery: "",

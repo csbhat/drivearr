@@ -247,6 +247,7 @@ class SettingsUpdateRequest(BaseModel):
     rclone_remote: str | None = None
     rclone_remote_subpaths: dict[str, str] | None = None
     jellyfin_url: str | None = None
+    jellyfin_public_url: str | None = None
     jellyfin_library_root: str | None = None
     jellyfin_user_id: str | None = None
     jellyfin_api_key: str | None = None
@@ -296,6 +297,15 @@ _BW_TIMETABLE_SEG_RE = re.compile(
     r"^(?:[01]\d|2[0-3]):[0-5]\d,(?:off|\d+(?:\.\d+)?[bkmgpt](?:i?b)?(?::\d+(?:\.\d+)?[bkmgpt](?:i?b)?)?)$",
     re.IGNORECASE,
 )
+
+
+def _validate_http_url(raw: str, field_name: str, *, strip_trailing_slash: bool = True) -> str:
+    cleaned = raw.strip()
+    if strip_trailing_slash:
+        cleaned = cleaned.rstrip("/")
+    if cleaned and not (cleaned.startswith("http://") or cleaned.startswith("https://")):
+        raise HTTPException(status_code=400, detail=f"{field_name} must start with http:// or https://")
+    return cleaned
 
 
 def _validate_bwlimit(raw: str) -> str:
@@ -422,6 +432,7 @@ async def get_health(deep: bool = Query(default=False)) -> dict:
             "configured": jf_configured,
             "reachable": None,
             "authenticated": None,
+            "server_id": None,
             "server_name": None,
             "version": None,
             "error": None if jf_configured else "Jellyfin API key not configured",
@@ -436,6 +447,7 @@ async def get_health(deep: bool = Query(default=False)) -> dict:
         "rclone_config_exists": rclone_cfg_exists,
         "rclone_configured": bool(settings.rclone_remote and rclone_cfg_exists),
         "local_library_root": str(library_path),
+        "jellyfin_public_url": settings.jellyfin_public_url,
         "jellyfin_library_root": settings.jellyfin_library_root,
         "leaving_soon_collection": settings.leaving_soon_collection,
         "leaving_soon_days": settings.leaving_soon_days,
@@ -950,6 +962,7 @@ async def get_settings() -> dict:
         "rclone_remotes": rclone_info["remotes"],
         "local_library_root": str(settings.local_library_root),
         "jellyfin_url": settings.jellyfin_url,
+        "jellyfin_public_url": settings.jellyfin_public_url,
         "jellyfin_library_root": settings.jellyfin_library_root,
         "jellyfin_user_id": settings.jellyfin_user_id,
         "jellyfin_api_key_masked": _mask_secret(jf_key),
@@ -1009,10 +1022,10 @@ async def update_settings(payload: SettingsUpdateRequest, request: Request) -> R
         updates["rclone_remote_subpaths"] = json.dumps(merged_subpaths, separators=(",", ":"))
 
     if payload.jellyfin_url is not None:
-        cleaned_url = payload.jellyfin_url.strip().rstrip("/")
-        if cleaned_url and not (cleaned_url.startswith("http://") or cleaned_url.startswith("https://")):
-            raise HTTPException(status_code=400, detail="jellyfin_url must start with http:// or https://")
-        updates["jellyfin_url"] = cleaned_url
+        updates["jellyfin_url"] = _validate_http_url(payload.jellyfin_url, "jellyfin_url")
+
+    if payload.jellyfin_public_url is not None:
+        updates["jellyfin_public_url"] = _validate_http_url(payload.jellyfin_public_url, "jellyfin_public_url")
 
     if payload.jellyfin_library_root is not None:
         cleaned_jroot = payload.jellyfin_library_root.strip().rstrip("/") or "/media"
@@ -1057,10 +1070,11 @@ async def update_settings(payload: SettingsUpdateRequest, request: Request) -> R
     if payload.clear_webhook_url:
         updates["webhook_url"] = ""
     elif payload.webhook_url is not None and payload.webhook_url.strip():
-        cleaned_hook = payload.webhook_url.strip()
-        if not (cleaned_hook.startswith("http://") or cleaned_hook.startswith("https://")):
-            raise HTTPException(status_code=400, detail="webhook_url must start with http:// or https://")
-        updates["webhook_url"] = cleaned_hook
+        updates["webhook_url"] = _validate_http_url(
+            payload.webhook_url,
+            "webhook_url",
+            strip_trailing_slash=False,
+        )
 
     if payload.clear_telegram_bot_token:
         updates["telegram_bot_token"] = ""

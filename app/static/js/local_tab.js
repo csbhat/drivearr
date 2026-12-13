@@ -2,6 +2,7 @@ import { api } from "./api.js";
 import {
   $,
   appendTitleAndYear,
+  buildJellyfinItemUrl,
   catalogCardId,
   createCardCheckbox,
   createPosterThumb,
@@ -13,6 +14,7 @@ import {
   localCardId,
   makeBadge,
   makeButton,
+  makeLinkButton,
   scheduleScrollNavUpdate,
   setEmptyState,
   sortItems,
@@ -174,6 +176,7 @@ export function buildUnifiedLocalItems() {
         : item.rotation;
     unified.push({
       ...item,
+      jellyfin_item_id: item.jellyfin_item_id || (resolvedRot ? resolvedRot.jellyfin_item_id : null),
       poster_url: item.poster_url || (resolvedRot ? resolvedRot.poster_url : null),
       overview: item.overview || (resolvedRot ? resolvedRot.overview : null),
       rotation: resolvedRot || null,
@@ -299,7 +302,9 @@ export function renderLocalLibrary() {
     const titleRow = document.createElement("div");
     titleRow.className = "item-title-row";
 
-    appendTitleAndYear(titleRow, item.display_title, item.production_year);
+    const watchId = !item._fromRotationOnly ? (item.jellyfin_item_id || (rot && rot.jellyfin_item_id)) : null;
+    const watchUrl = watchId ? buildJellyfinItemUrl(watchId) : null;
+    appendTitleAndYear(titleRow, item.display_title, item.production_year, watchUrl);
 
     if (item.size_bytes > 0) {
       const sizeBadge = makeBadge(formatBytes(item.size_bytes), "badge-size");
@@ -457,6 +462,9 @@ export function renderLocalLibrary() {
       );
     } else if (rot) {
       if (rot.status === "active") {
+        if (watchUrl) {
+          actions.appendChild(makeLinkButton("Watch", "btn-watch btn-sm", watchUrl, "Watch in Jellyfin"));
+        }
         const manageBtn = makeButton("Manage", "btn-secondary btn-sm", () => ui.openExpiryModal(rot));
         manageBtn.title = "Manage expiration and lifecycle actions";
         actions.appendChild(manageBtn);
@@ -477,6 +485,9 @@ export function renderLocalLibrary() {
         );
       }
     } else if (isRetryableExport) {
+      if (watchUrl) {
+        actions.appendChild(makeLinkButton("Watch", "btn-watch btn-sm", watchUrl, "Watch in Jellyfin"));
+      }
       actions.appendChild(
         makeButton("Retry", "btn-primary btn-sm", () => retryJob("export", exp.id))
       );
@@ -492,6 +503,9 @@ export function renderLocalLibrary() {
       refreshMetaBtn.title = `Refresh TMDB metadata & poster for "${item.folder_name}"`;
       actions.appendChild(refreshMetaBtn);
     } else {
+      if (watchUrl) {
+        actions.appendChild(makeLinkButton("Watch", "btn-watch btn-sm", watchUrl, "Watch in Jellyfin"));
+      }
       actions.appendChild(
         makeButton("Export", "btn-primary btn-sm", () => ui.openExportModal(item))
       );

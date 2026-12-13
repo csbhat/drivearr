@@ -1311,3 +1311,101 @@ def test_static_asset_cache_busting_headers(tmp_path: Path, monkeypatch) -> None
         test_db.close()
 
 
+def test_jellyfin_public_url_and_local_jellyfin_item_ids(tmp_path: Path, monkeypatch) -> None:
+    cfg_dir = tmp_path / "config"
+    media_dir = tmp_path / "media"
+    matched_dir = media_dir / "movies" / "Inception (2010)"
+    unmatched_dir = media_dir / "movies" / "Unmatched (2025)"
+    matched_dir.mkdir(parents=True)
+    unmatched_dir.mkdir(parents=True)
+    (matched_dir / "Inception (2010).mkv").write_bytes(b"video-bytes")
+    (unmatched_dir / "Unmatched (2025).mkv").write_bytes(b"video-bytes")
+    (media_dir / "tv").mkdir(parents=True)
+    cfg_dir.mkdir(parents=True)
+
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+    monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
+    monkeypatch.setenv("JELLYFIN_LIBRARY_ROOT", "/media")
+    monkeypatch.setenv("RCLONE_REMOTE", "")
+    monkeypatch.setenv("ADMIN_PASSWORD", "")
+
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    import app.main as main_mod
+
+    main_mod.settings.reload_env()
+    test_db = Database(cfg_dir / "drivearr.db")
+    monkeypatch.setattr(main_mod, "scheduler", AsyncIOScheduler(timezone="UTC"))
+    main_mod.settings.bind_db(test_db)
+    main_mod.db = test_db
+    main_mod.jellyfin_client.db = test_db
+    main_mod.rclone_client.db = test_db
+    main_mod.poster_service.db = test_db
+    main_mod.rotator.db = test_db
+
+    async def fake_jf_test(*args, **kwargs):
+        return {
+            "url": "http://jellyfin:8096",
+            "configured": True,
+            "reachable": True,
+            "authenticated": True,
+            "server_id": "srv-abc123",
+            "server_name": "MockJF",
+            "version": "10.10.0",
+            "error": None,
+        }
+
+    async def fake_jf_index(force_refresh: bool = False):
+        return [
+            {
+                "Id": "jf-item-123",
+                "Name": "Inception",
+                "ProductionYear": 2010,
+                "Type": "Movie",
+                "Path": "/media/movies/Inception (2010)/Inception (2010).mkv",
+                "UserData": {"Played": False},
+            }
+        ]
+
+    monkeypatch.setattr(main_mod.jellyfin_client, "test_connection", fake_jf_test)
+    monkeypatch.setattr(main_mod.jellyfin_client, "get_library_index", fake_jf_index)
+
+    try:
+        with TestClient(main_mod.app) as client:
+            # 1. Invalid scheme rejected
+            for bad_url in ("javascript:alert(1)", "ftp://jellyfin:8096", "jellyfin:8096"):
+                res_bad = client.post("/api/settings", json={"jellyfin_public_url": bad_url})
+                assert res_bad.status_code == 400
+                assert "jellyfin_public_url" in res_bad.json()["detail"]
+
+            # 2. Valid public URL persists with trailing slashes stripped
+            res_ok = client.post(
+                "/api/settings",
+                json={"jellyfin_public_url": "https://jellyfin.tailnet.ts.net///"},
+            )
+            assert res_ok.status_code == 200
+
+            s_get = client.get("/api/settings").json()
+            assert s_get["jellyfin_public_url"] == "https://jellyfin.tailnet.ts.net"
+
+            h_get = client.get("/api/health?deep=true").json()
+            assert h_get["jellyfin_public_url"] == "https://jellyfin.tailnet.ts.net"
+            assert h_get["jellyfin"]["server_id"] == "srv-abc123"
+
+            # 3. Blank value clears public URL for auto host:8096 fallback
+            res_clear = client.post("/api/settings", json={"jellyfin_public_url": ""})
+            assert res_clear.status_code == 200
+            assert client.get("/api/health").json()["jellyfin_public_url"] == ""
+
+            # 4. Matched local items expose jellyfin_item_id
+            lib = client.get("/api/local-library").json()
+            by_folder = {item["folder_name"]: item for item in lib["items"]}
+            assert by_folder["Inception (2010)"]["jellyfin_item_id"] == "jf-item-123"
+            assert by_folder["Unmatched (2025)"]["jellyfin_item_id"] is None
+    finally:
+        main_mod.settings.bind_db(None)
+        test_db.close()
+
+
