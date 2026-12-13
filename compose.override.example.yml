@@ -1,0 +1,11 @@
+# Copy to compose.override.yml (gitignored) to attach an external Jellyfin Docker network.
+services:
+  drivearr:
+    networks:
+      - default
+      - jellyfin_default
+
+networks:
+  default: {}
+  jellyfin_default:
+    external: true

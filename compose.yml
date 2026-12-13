@@ -22,12 +22,4 @@ services:
     volumes:
       - ./config:/config
       - ${MEDIA_PATH:-/path/to/media}:/media
-    networks:
-      - default
-      - jellyfin-12_default
     restart: unless-stopped
-
-networks:
-  default: {}
-  jellyfin-12_default:
-    external: true

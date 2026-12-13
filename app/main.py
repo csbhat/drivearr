@@ -17,7 +17,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -50,6 +50,26 @@ rotator = RotatorService(db, rclone_client, jellyfin_client, poster_service)
 scheduler = AsyncIOScheduler(timezone=settings.timezone)
 
 STATIC_DIR = Path(__file__).parent / "static"
+
+
+def _compute_asset_version() -> str:
+    h = hashlib.sha256()
+    for fname in ("styles.css", "app.js", "index.html", "login.html"):
+        fpath = STATIC_DIR / fname
+        if fpath.is_file():
+            h.update(fpath.read_bytes())
+    return h.hexdigest()[:12]
+
+
+_ASSET_VERSION = _compute_asset_version()
+
+
+def _render_static_html(filename: str) -> HTMLResponse:
+    html = (STATIC_DIR / filename).read_text(encoding="utf-8")
+    html = html.replace("?v=1", f"?v={_ASSET_VERSION}")
+    return HTMLResponse(content=html, headers={"Cache-Control": "no-cache, must-revalidate"})
+
+
 SESSION_COOKIE_NAME = "drivearr_session"
 REMEMBER_TTL_SECONDS = 30 * 86400
 SESSION_TTL_SECONDS = 86400
@@ -317,15 +337,15 @@ class RefreshMetadataRequest(BaseModel):
 
 
 @app.get("/")
-async def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+async def index() -> HTMLResponse:
+    return _render_static_html("index.html")
 
 
 @app.get("/login")
 async def login_page(request: Request) -> Response:
     if not settings.auth_enabled or _verify_session_token(request.cookies.get(SESSION_COOKIE_NAME)):
         return RedirectResponse(url="/", status_code=302)
-    return FileResponse(STATIC_DIR / "login.html")
+    return _render_static_html("login.html")
 
 
 @app.get("/api/auth/status")

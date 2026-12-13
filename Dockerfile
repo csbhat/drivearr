@@ -1,4 +1,4 @@
-FROM rclone/rclone:latest AS rclone_bin
+FROM rclone/rclone:1.76.0 AS rclone_bin
 
 FROM python:3.12-slim
 
@@ -28,6 +28,9 @@ ENV CONFIG_DIR=/config \
 
 VOLUME ["/config", "/media"]
 EXPOSE 8098
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8098/api/health', timeout=4).read()"]
 
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8098"]

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import sqlite3
 from pathlib import Path
 
@@ -244,8 +243,9 @@ def test_rclone_list_remote_dirs_and_subpath_persistence(tmp_path: Path, monkeyp
     monkeypatch.setenv("RCLONE_REMOTE", "remote_a:Media")
     monkeypatch.setenv("ADMIN_PASSWORD", "")
 
-    import app.main as main_mod
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    import app.main as main_mod
 
     main_mod.settings.reload_env()
     test_db = Database(cfg_dir / "drivearr.db")
@@ -373,8 +373,10 @@ def test_export_conflict_mode_link(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("ADMIN_PASSWORD", "")
 
     import json
-    import app.main as main_mod
+
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    import app.main as main_mod
 
     main_mod.settings.reload_env()
     test_db = Database(cfg_dir / "drivearr.db")
@@ -533,9 +535,10 @@ def test_export_conflict_mode_link(tmp_path: Path, monkeypatch) -> None:
 def test_import_disk_check_accounts_for_queued_and_inflight_bytes(tmp_path: Path, monkeypatch) -> None:
     import asyncio
     import json
-    from app.rotator_service import RotatorService
+
     from app.jellyfin_client import JellyfinClient
     from app.poster_service import PosterService
+    from app.rotator_service import RotatorService
 
     cfg_dir = tmp_path / "config"
     media_dir = tmp_path / "media"
@@ -550,8 +553,8 @@ def test_import_disk_check_accounts_for_queued_and_inflight_bytes(tmp_path: Path
     monkeypatch.setenv("RCLONE_REMOTE", "remote_a:Media")
     monkeypatch.setenv("MIN_FREE_DISK_GIB", "50")
 
-    import app.rotator_service as svc_mod
     import app.rclone_client as rc_mod
+    import app.rotator_service as svc_mod
     svc_mod.settings.reload_env()
     monkeypatch.setattr(rc_mod, "settings", svc_mod.settings)
 
@@ -676,8 +679,9 @@ def test_artwork_rel_sanitization_and_https_cookies_and_health(tmp_path: Path, m
     monkeypatch.setenv("ADMIN_PASSWORD", "secretpass")
     monkeypatch.setenv("SESSION_COOKIE_SECURE", "auto")
 
-    import app.main as main_mod
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    import app.main as main_mod
     from app.poster_service import validate_artwork_rel
 
     main_mod.settings.reload_env()
@@ -822,6 +826,7 @@ def test_sqlite_busy_timeout_and_deferred_activity_pruning(tmp_path: Path) -> No
 def test_export_parity_ignores_transient_jellyfin_sidecars(tmp_path: Path, monkeypatch) -> None:
     import asyncio
     import json
+
     from app.rclone_client import EXPORT_EXCLUDES, is_ignored_export_relpath
 
     movie_dir = tmp_path / "Movie (2024)"
@@ -881,4 +886,411 @@ def test_export_parity_ignores_transient_jellyfin_sidecars(tmp_path: Path, monke
     ok_bad, msg_bad = asyncio.run(rclone.verify_all_local_files_on_remote(movie_dir, "remote_a:Media/Movies/Movie (2024)"))
     assert ok_bad is False
     assert "Movie (2024).mkv" in msg_bad
+
+
+def _setup_isolated_rotator(tmp_path: Path, monkeypatch):
+    import app.jellyfin_client as jf_mod
+    import app.poster_service as ps_mod
+    import app.rclone_client as rc_mod
+    import app.rotator_service as svc_mod
+    from app.jellyfin_client import JellyfinClient
+    from app.poster_service import PosterService
+    from app.rotator_service import RotatorService
+
+    cfg_dir = tmp_path / "config"
+    media_dir = tmp_path / "media"
+    (media_dir / "movies").mkdir(parents=True)
+    (media_dir / "tv").mkdir(parents=True)
+    cfg_dir.mkdir(parents=True)
+
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+    monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
+    monkeypatch.setenv("RCLONE_REMOTE", "remote_a:Media")
+
+    svc_mod.settings.reload_env()
+    monkeypatch.setattr(rc_mod, "settings", svc_mod.settings)
+    monkeypatch.setattr(ps_mod, "settings", svc_mod.settings)
+    monkeypatch.setattr(jf_mod, "settings", svc_mod.settings)
+
+    test_db = Database(cfg_dir / "drivearr.db")
+    svc_mod.settings.bind_db(test_db)
+    rclone = RcloneClient(test_db)
+    jf = JellyfinClient(test_db)
+    posters = PosterService(test_db, rclone, jf, cache_dir=cfg_dir / "posters")
+    rotator = RotatorService(test_db, rclone, jf, posters)
+    return test_db, rclone, jf, posters, rotator, media_dir, svc_mod
+
+
+def test_run_expiry_cycle_watched_24h_dedup_and_parity_guards(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setenv("WATCHED_AUTO_SHORTEN_DAYS", "3")
+    monkeypatch.setenv("AUTO_EVICT_ON_LOW_DISK", "false")
+    test_db, rclone, jf, _, rotator, media_dir, svc_mod = _setup_isolated_rotator(tmp_path, monkeypatch)
+
+    try:
+        now = datetime.now(timezone.utc)
+
+        watched_dir = media_dir / "movies" / "Watched Film (2024)"
+        warn_dir = media_dir / "movies" / "Expiring Soon (2024)"
+        expired_ok_dir = media_dir / "movies" / "Expired Verified (2024)"
+        expired_bad_dir = media_dir / "movies" / "Expired Unverified (2024)"
+        for d in (watched_dir, warn_dir, expired_ok_dir, expired_bad_dir):
+            d.mkdir(parents=True)
+            (d / f"{d.name}.mkv").write_bytes(b"video-bytes")
+
+        watched_row = test_db.create_rotation(
+            media_type="movie",
+            title="Watched Film",
+            folder_name="Watched Film (2024)",
+            remote_path="remote_a:Media/Movies/Watched Film (2024)",
+            local_path=str(watched_dir),
+            jellyfin_path="/media/movies/Watched Film (2024)",
+            expires_at=(now + timedelta(days=20)).isoformat(),
+            pinned=False,
+            status="active",
+            size_bytes=1024,
+        )
+        warn_row = test_db.create_rotation(
+            media_type="movie",
+            title="Expiring Soon",
+            folder_name="Expiring Soon (2024)",
+            remote_path="remote_a:Media/Movies/Expiring Soon (2024)",
+            local_path=str(warn_dir),
+            jellyfin_path="/media/movies/Expiring Soon (2024)",
+            expires_at=(now + timedelta(hours=12)).isoformat(),
+            pinned=False,
+            status="active",
+            size_bytes=1024,
+        )
+        ok_row = test_db.create_rotation(
+            media_type="movie",
+            title="Expired Verified",
+            folder_name="Expired Verified (2024)",
+            remote_path="remote_a:Media/Movies/Expired Verified (2024)",
+            local_path=str(expired_ok_dir),
+            jellyfin_path="/media/movies/Expired Verified (2024)",
+            expires_at=(now - timedelta(hours=1)).isoformat(),
+            pinned=False,
+            status="active",
+            size_bytes=1024,
+        )
+        bad_row = test_db.create_rotation(
+            media_type="movie",
+            title="Expired Unverified",
+            folder_name="Expired Unverified (2024)",
+            remote_path="remote_a:Media/Movies/Expired Unverified (2024)",
+            local_path=str(expired_bad_dir),
+            jellyfin_path="/media/movies/Expired Unverified (2024)",
+            expires_at=(now - timedelta(hours=1)).isoformat(),
+            pinned=False,
+            status="active",
+            size_bytes=1024,
+        )
+
+        async def fake_jf_index(force_refresh: bool = False):
+            return [
+                {
+                    "Id": "jf-1",
+                    "Name": "Watched Film",
+                    "Type": "Movie",
+                    "Path": "/media/movies/Watched Film (2024)/Watched Film (2024).mkv",
+                    "UserData": {"Played": True},
+                }
+            ]
+
+        async def fake_verify(local_path: Path, remote_path: str):
+            if "Expired Unverified" in str(local_path):
+                return False, "Missing on remote"
+            return True, "Verified"
+
+        async def fake_sync():
+            return {"synced": True, "added": 0, "removed": 0, "members": 0}
+
+        async def fake_refresh():
+            return True
+
+        notifications: list[tuple[str, str]] = []
+        monkeypatch.setattr(rotator, "_notify", lambda title, msg, priority="default": notifications.append((title, msg)))
+        monkeypatch.setattr(jf, "get_library_index", fake_jf_index)
+        monkeypatch.setattr(jf, "refresh_library", fake_refresh)
+        monkeypatch.setattr(rclone, "verify_local_backed_up_on_remote", fake_verify)
+        monkeypatch.setattr(rotator, "sync_leaving_soon", fake_sync)
+
+        # First cycle: shortens watched item, warns <24h once, deletes verified expired, preserves unverified expired
+        res1 = asyncio.run(rotator.run_expiry_cycle())
+        assert watched_row["id"] in res1["watched_shortened"]
+        assert warn_row["id"] in res1["warned_24h"]
+        assert ok_row["id"] in res1["removed"]
+        assert bad_row["id"] not in res1["removed"]
+        assert any(e["id"] == bad_row["id"] for e in res1["errors"])
+
+        # Verify watched TTL shortened to ~3 days
+        watched_after = test_db.get_rotation(watched_row["id"])
+        assert watched_after is not None and watched_after["expires_at"] is not None
+        watched_exp = datetime.fromisoformat(watched_after["expires_at"])
+        assert watched_exp <= now + timedelta(days=3, minutes=5)
+
+        # Verify disk state
+        assert not expired_ok_dir.exists()
+        assert test_db.get_rotation(ok_row["id"])["status"] == "removed"
+        assert expired_bad_dir.is_dir()
+        bad_after = test_db.get_rotation(bad_row["id"])
+        assert bad_after["status"] == "active"
+        assert "Missing on remote" in (bad_after["last_error"] or "")
+
+        # Verify 24h warning deduplicated on second cycle
+        warn_titles_1 = [t for t, _ in notifications if "Expiring Soon (<24h)" in t]
+        assert len(warn_titles_1) == 1
+        assert test_db.get_rotation(warn_row["id"])["notified_24h"] == 1
+
+        notifications.clear()
+        res2 = asyncio.run(rotator.run_expiry_cycle())
+        assert res2["warned_24h"] == []
+        warn_titles_2 = [t for t, _ in notifications if "Expiring Soon (<24h)" in t]
+        assert warn_titles_2 == []
+    finally:
+        svc_mod.settings.bind_db(None)
+        test_db.close()
+
+
+def test_evict_for_low_disk_respects_pin_order_and_threshold(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setenv("AUTO_EVICT_ON_LOW_DISK", "true")
+    monkeypatch.setenv("MIN_FREE_DISK_GIB", "100")
+    test_db, rclone, jf, _, rotator, media_dir, svc_mod = _setup_isolated_rotator(tmp_path, monkeypatch)
+
+    try:
+        gib = 1024 ** 3
+        now = datetime.now(timezone.utc)
+        pinned_old_dir = media_dir / "movies" / "Pinned Old (2020)"
+        oldest_dir = media_dir / "movies" / "Oldest Unpinned (2021)"
+        middle_dir = media_dir / "movies" / "Middle Unpinned (2022)"
+        newest_dir = media_dir / "movies" / "Newest Unpinned (2023)"
+        for d in (pinned_old_dir, oldest_dir, middle_dir, newest_dir):
+            d.mkdir(parents=True)
+            (d / "movie.mkv").write_bytes(b"video")
+
+        def insert_rot(folder: Path, imported_offset_days: int, *, pinned: bool = False):
+            row = test_db.create_rotation(
+                media_type="movie",
+                title=folder.name,
+                folder_name=folder.name,
+                remote_path=f"remote_a:Media/Movies/{folder.name}",
+                local_path=str(folder),
+                jellyfin_path=f"/media/movies/{folder.name}",
+                expires_at=(now + timedelta(days=30)).isoformat(),
+                pinned=pinned,
+                status="active",
+                size_bytes=30 * gib,
+            )
+            test_db.update_rotation(
+                row["id"],
+                imported_at=(now - timedelta(days=imported_offset_days)).isoformat(),
+            )
+            return row
+
+        pinned_row = insert_rot(pinned_old_dir, 30, pinned=True)
+        oldest_row = insert_rot(oldest_dir, 20)
+        middle_row = insert_rot(middle_dir, 10)
+        newest_row = insert_rot(newest_dir, 5)
+
+        free_state = {"bytes": 75 * gib}
+
+        async def fake_verify(local_path: Path, remote_path: str):
+            return True, "Verified"
+
+        async def fake_sync():
+            return {"synced": True}
+
+        async def fake_refresh():
+            return True
+
+        orig_rmtree = __import__("shutil").rmtree
+
+        def fake_rmtree(path, *args, **kwargs):
+            orig_rmtree(path, *args, **kwargs)
+            free_state["bytes"] += 30 * gib
+
+        monkeypatch.setattr(rotator, "_get_free_disk_bytes", lambda: free_state["bytes"])
+        monkeypatch.setattr(rclone, "verify_local_backed_up_on_remote", fake_verify)
+        monkeypatch.setattr(rotator, "sync_leaving_soon", fake_sync)
+        monkeypatch.setattr(jf, "refresh_library", fake_refresh)
+        monkeypatch.setattr("app.rotator_service.shutil.rmtree", fake_rmtree)
+
+        # 75 GiB -> evicts oldest (105 GiB >= 100 GiB) -> stops before middle & newest; skips pinned
+        evicted, errors = asyncio.run(rotator.evict_for_low_disk())
+        assert errors == []
+        assert evicted == [oldest_row["id"]]
+        assert pinned_old_dir.is_dir()
+        assert not oldest_dir.exists()
+        assert middle_dir.is_dir()
+        assert newest_dir.is_dir()
+        assert test_db.get_rotation(pinned_row["id"])["status"] == "active"
+        assert test_db.get_rotation(middle_row["id"])["status"] == "active"
+        assert test_db.get_rotation(newest_row["id"])["status"] == "active"
+    finally:
+        svc_mod.settings.bind_db(None)
+        test_db.close()
+
+
+def test_remove_rotation_blocks_shutil_rmtree_when_verification_fails(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    test_db, rclone, _, _, rotator, media_dir, svc_mod = _setup_isolated_rotator(tmp_path, monkeypatch)
+
+    try:
+        movie_dir = media_dir / "movies" / "Protected Film (2024)"
+        movie_dir.mkdir(parents=True)
+        video_file = movie_dir / "Protected Film (2024).mkv"
+        video_file.write_bytes(b"important-local-data")
+
+        row = test_db.create_rotation(
+            media_type="movie",
+            title="Protected Film",
+            folder_name="Protected Film (2024)",
+            remote_path="remote_a:Media/Movies/Protected Film (2024)",
+            local_path=str(movie_dir),
+            jellyfin_path="/media/movies/Protected Film (2024)",
+            expires_at=(datetime.now(timezone.utc) + timedelta(days=5)).isoformat(),
+            pinned=False,
+            status="active",
+            size_bytes=20,
+        )
+
+        async def fail_verify(local_path: Path, remote_path: str):
+            return False, "Size mismatch on Protected Film (2024).mkv"
+
+        def forbid_rmtree(*args, **kwargs):
+            raise AssertionError("shutil.rmtree must NEVER be called when remote verification fails")
+
+        monkeypatch.setattr(rclone, "verify_local_backed_up_on_remote", fail_verify)
+        monkeypatch.setattr("app.rotator_service.shutil.rmtree", forbid_rmtree)
+
+        try:
+            asyncio.run(rotator.remove_rotation(row["id"]))
+            assert False, "Expected RuntimeError when safety verification fails"
+        except RuntimeError as exc:
+            assert "Safety check blocked deletion" in str(exc)
+
+        assert video_file.is_file()
+        after = test_db.get_rotation(row["id"])
+        assert after["status"] == "active"
+        assert "Safety check blocked deletion" in (after["last_error"] or "")
+        acts = test_db.list_activity(limit=5, event_type="removal")
+        assert acts and acts[0]["level"] == "error"
+    finally:
+        svc_mod.settings.bind_db(None)
+        test_db.close()
+
+
+def test_cancel_job_and_retry_job_lifecycle(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    test_db, rclone, _, _, rotator, media_dir, svc_mod = _setup_isolated_rotator(tmp_path, monkeypatch)
+
+    try:
+        partial_dir = media_dir / "movies" / "Cancelled Movie (2024)"
+        partial_dir.mkdir(parents=True)
+        (partial_dir / "movie.mkv.partial").write_bytes(b"partial")
+
+        row = test_db.create_rotation(
+            media_type="movie",
+            title="Cancelled Movie",
+            folder_name="Cancelled Movie (2024)",
+            remote_path="remote_a:Media/Movies/Cancelled Movie (2024)",
+            local_path=str(partial_dir),
+            jellyfin_path="/media/movies/Cancelled Movie (2024)",
+            expires_at=(datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
+            pinned=False,
+            status="importing",
+            size_bytes=1024,
+            progress_text="45%",
+            progress_json='{"percent": 45}',
+        )
+
+        terminated_keys: list[str] = []
+        spawned_coros: list[str] = []
+
+        async def fake_terminate(job_id: str) -> bool:
+            terminated_keys.append(job_id)
+            return False
+
+        async def fake_list_remote_files(remote_path: str, **kwargs):
+            return [{"Name": "Cancelled Movie (2024).mkv", "Size": 2048}]
+
+        async def fake_run_import(*args, **kwargs):
+            spawned_coros.append("import_started")
+
+        monkeypatch.setattr(rclone, "terminate_job_process", fake_terminate)
+        monkeypatch.setattr(rclone, "list_remote_files", fake_list_remote_files)
+        monkeypatch.setattr(rotator, "_run_import_task", fake_run_import)
+
+        async def run_scenario():
+            # Cancel active/importing job
+            cancel_res = await rotator.cancel_job(f"rotation:{row['id']}")
+            assert cancel_res["item"]["status"] == "cancelled"
+            assert cancel_res["item"]["progress_json"] is None
+            assert terminated_keys == [f"rotation:{row['id']}"]
+            assert not partial_dir.exists()
+
+            # Retry cancelled job
+            retry_res = await rotator.retry_job(f"rotation:{row['id']}")
+            assert retry_res["item"]["status"] == "queued"
+            assert retry_res["item"]["size_bytes"] == 2048
+            assert retry_res["item"]["last_error"] is None
+            await asyncio.sleep(0)
+
+        asyncio.run(run_scenario())
+        assert spawned_coros == ["import_started"]
+    finally:
+        svc_mod.settings.bind_db(None)
+        test_db.close()
+
+
+def test_static_asset_cache_busting_headers(tmp_path: Path, monkeypatch) -> None:
+    cfg_dir = tmp_path / "config"
+    media_dir = tmp_path / "media"
+    (media_dir / "movies").mkdir(parents=True)
+    (media_dir / "tv").mkdir(parents=True)
+    cfg_dir.mkdir(parents=True)
+
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+    monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
+    monkeypatch.setenv("ADMIN_PASSWORD", "")
+
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    import app.main as main_mod
+
+    main_mod.settings.reload_env()
+    test_db = Database(cfg_dir / "drivearr.db")
+    monkeypatch.setattr(main_mod, "scheduler", AsyncIOScheduler(timezone="UTC"))
+    main_mod.settings.bind_db(test_db)
+    main_mod.db = test_db
+
+    try:
+        with TestClient(main_mod.app) as client:
+            res_idx = client.get("/")
+            assert res_idx.status_code == 200
+            assert "no-cache" in res_idx.headers.get("cache-control", "")
+            assert f"/static/app.js?v={main_mod._ASSET_VERSION}" in res_idx.text
+            assert f"/static/styles.css?v={main_mod._ASSET_VERSION}" in res_idx.text
+
+            res_js = client.get("/static/app.js")
+            assert res_js.status_code == 200
+            assert "no-cache" in res_js.headers.get("cache-control", "")
+    finally:
+        main_mod.settings.bind_db(None)
+        test_db.close()
+
 

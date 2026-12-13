@@ -246,6 +246,9 @@ async function loadHealth() {
       jfPill.classList.add("ok");
       $("#jellyfin-label").textContent = `Jellyfin (${data.jellyfin.server_name || "Connected"})`;
       warning.classList.add("hidden");
+    } else if (data.jellyfin.authenticated === null && data.jellyfin.configured) {
+      $("#jellyfin-label").textContent = "Jellyfin Configured";
+      warning.classList.add("hidden");
     } else {
       jfPill.classList.add("warn");
       $("#jellyfin-label").textContent = data.jellyfin.configured ? "Jellyfin Auth Error" : "Jellyfin Setup";
