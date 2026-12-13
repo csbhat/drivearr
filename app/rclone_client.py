@@ -14,6 +14,17 @@ from .config import MEDIA_TYPE_MAP, settings
 from .db import Database
 
 IGNORED_REMOTE_FILES = {".ds_store", "._.ds_store", "thumbs.db", "desktop.ini"}
+EXPORT_SIDECAR_DIRS = {"extrafanart", "extrathumbs"}
+EXPORT_EXCLUDES: tuple[str, ...] = (
+    "*.partial",
+    "*.part",
+    "*.tmp",
+    "*.nfo",
+    "*.trickplay",
+    "*.trickplay/**",
+    "extrafanart/**",
+    "extrathumbs/**",
+)
 VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts", ".webm", ".iso"}
 SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt"}
 ARTWORK_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
@@ -37,8 +48,27 @@ def is_ignored_filename(name: str) -> bool:
         not name
         or lower in IGNORED_REMOTE_FILES
         or name.startswith("._")
-        or lower.endswith(".partial")
+        or lower.endswith((".partial", ".part", ".tmp"))
     )
+
+
+def is_ignored_export_relpath(rel_path: str) -> bool:
+    """Return True for OS junk, temp files, and transient Jellyfin sidecars excluded from export parity checks."""
+    normalized = rel_path.replace("\\", "/").strip("/")
+    if not normalized:
+        return True
+    parts = normalized.split("/")
+    fname = parts[-1]
+    if is_ignored_filename(fname):
+        return True
+    lower_name = fname.lower()
+    if lower_name.endswith((".nfo", ".trickplay")):
+        return True
+    for part in parts[:-1]:
+        lower_part = part.lower()
+        if lower_part in EXPORT_SIDECAR_DIRS or lower_part.endswith(".trickplay"):
+            return True
+    return False
 
 _BRACKET_RE = re.compile(r"\[[^\]]*\]")
 _RELEASE_TOKENS_RE = re.compile(
@@ -536,14 +566,14 @@ class RcloneClient:
         local_files: list[tuple[str, int]] = []
         for root, _, files in os.walk(local_path):
             for fname in files:
-                if is_ignored_filename(fname):
-                    continue
                 fpath = Path(root) / fname
+                rel = fpath.relative_to(local_path).as_posix()
+                if is_ignored_export_relpath(rel):
+                    continue
                 try:
                     size = fpath.stat().st_size
                 except OSError:
                     continue
-                rel = fpath.relative_to(local_path).as_posix()
                 local_files.append((rel, size))
 
         if not local_files:
@@ -796,12 +826,12 @@ class RcloneClient:
         job_id: str | None = None,
         on_started: Callable[[], Any] | None = None,
     ) -> None:
-        """Upload a local title folder to Drive, excluding junk and *.partial files."""
+        """Upload a local title folder to Drive, excluding junk, temp files, and transient Jellyfin sidecars."""
         await self._run_rclone_copy(
             str(local_path),
             remote_path,
             job_id=job_id,
-            extra_excludes=("*.partial",),
+            extra_excludes=EXPORT_EXCLUDES,
             progress_cb=progress_cb,
             on_started=on_started,
         )

@@ -29,6 +29,7 @@ class Database:
         with self._lock:
             cur = self._conn.cursor()
             cur.execute("PRAGMA journal_mode=WAL;")
+            cur.execute("PRAGMA busy_timeout = 5000;")
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS rotations (
@@ -777,6 +778,12 @@ class Database:
             self._conn.commit()
             return {"media_metadata": cur_meta.rowcount, "rotations": rot_deleted}
 
+    def check_ok(self) -> bool:
+        """Verify local SQLite database connectivity."""
+        with self._lock:
+            row = self._conn.execute("SELECT 1").fetchone()
+            return bool(row and row[0] == 1)
+
     def log_activity(
         self,
         *,
@@ -795,18 +802,26 @@ class Database:
                 """,
                 (now, clean_level, event_type.strip(), title.strip(), details.strip()),
             )
-            self._conn.execute(
-                """
-                DELETE FROM activity_log
-                WHERE id NOT IN (SELECT id FROM activity_log ORDER BY id DESC LIMIT 500)
-                """
-            )
             self._conn.commit()
             row = self._conn.execute(
                 "SELECT * FROM activity_log WHERE id = ?",
                 (cur.lastrowid,),
             ).fetchone()
             return dict(row)  # type: ignore[arg-type]
+
+    def prune_activity_log(self, max_rows: int = 500) -> int:
+        """Trim older activity_log rows beyond max_rows outside the insert hot path."""
+        keep = max(1, int(max_rows))
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                DELETE FROM activity_log
+                WHERE id NOT IN (SELECT id FROM activity_log ORDER BY id DESC LIMIT ?)
+                """,
+                (keep,),
+            )
+            self._conn.commit()
+            return int(cur.rowcount or 0)
 
     def list_activity(self, limit: int = 100, event_type: str | None = None) -> list[dict[str, Any]]:
         clamped = max(1, min(int(limit), 500))

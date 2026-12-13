@@ -177,6 +177,13 @@ class Settings:
         self._env_telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
         self._env_telegram_chat_id: str = os.getenv("TELEGRAM_CHAT_ID", "").strip()
         self._env_catalog_cache_ttl_seconds: int = max(10, _env_int("CATALOG_CACHE_TTL_SECONDS", 600))
+        raw_cookie_secure = os.getenv("SESSION_COOKIE_SECURE", "auto").strip().lower()
+        if raw_cookie_secure in {"1", "true", "yes", "on"}:
+            self._env_session_cookie_secure: str = "true"
+        elif raw_cookie_secure in {"0", "false", "no", "off"}:
+            self._env_session_cookie_secure = "false"
+        else:
+            self._env_session_cookie_secure = "auto"
 
     def bind_db(self, db: Database | None) -> None:
         self._db = db
@@ -291,6 +298,15 @@ class Settings:
     @property
     def catalog_cache_ttl_seconds(self) -> int:
         return self._get_int("catalog_cache_ttl_seconds", self._env_catalog_cache_ttl_seconds, minimum=10)
+
+    @property
+    def session_cookie_secure(self) -> str:
+        raw = self._get_str("session_cookie_secure", self._env_session_cookie_secure).strip().lower()
+        if raw in {"1", "true", "yes", "on"}:
+            return "true"
+        if raw in {"0", "false", "no", "off"}:
+            return "false"
+        return "auto"
 
     @property
     def admin_username(self) -> str:

@@ -82,6 +82,21 @@ def is_valid_cache_key(cache_key: str) -> bool:
     return bool(_SAFE_KEY_RE.match(cache_key))
 
 
+def validate_artwork_rel(artwork_rel: str | None) -> str | None:
+    """Validate a relative remote artwork path, rejecting traversal or absolute paths."""
+    if artwork_rel is None:
+        return None
+    cleaned = artwork_rel.strip()
+    if not cleaned:
+        return None
+    if "\\" in cleaned or "\x00" in cleaned or cleaned.startswith("/"):
+        raise ValueError("Invalid artwork_rel: must be a relative forward-slash path")
+    parts = cleaned.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise ValueError("Invalid artwork_rel: path traversal or empty segments are not allowed")
+    return cleaned
+
+
 class PosterService:
     """Fetches and caches posters & metadata from Jellyfin, local folders, and Drive artwork."""
 
@@ -327,6 +342,7 @@ class PosterService:
         jf_item: dict[str, Any] | None = None,
         force_jellyfin_refresh: bool = False,
     ) -> dict[str, Any]:
+        artwork_rel = validate_artwork_rel(artwork_rel)
         cache_key = make_cache_key(media_type, folder_name)
         lock = self._lock_for(cache_key)
 
@@ -421,7 +437,13 @@ class PosterService:
                             poster_source = "local_art"
 
             # 3. Remote folder artwork fallback (poster.jpg / folder.jpg on remote)
-            effective_art_rel = artwork_rel or (existing.get("remote_artwork_rel") if existing else None)
+            stored_art_rel: str | None = None
+            if existing and existing.get("remote_artwork_rel"):
+                try:
+                    stored_art_rel = validate_artwork_rel(existing.get("remote_artwork_rel"))
+                except ValueError:
+                    stored_art_rel = None
+            effective_art_rel = artwork_rel or stored_art_rel
             effective_remote = remote_path or (existing.get("remote_path") if existing else None)
             if not poster_filename and effective_remote and effective_art_rel:
                 ext = Path(effective_art_rel).suffix.lower() or ".jpg"
@@ -484,6 +506,7 @@ class PosterService:
         jf_item: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Purge cached metadata + poster for this item and re-fetch fresh TMDB/artwork data."""
+        artwork_rel = validate_artwork_rel(artwork_rel)
         cache_key = make_cache_key(media_type, folder_name)
         lock = self._lock_for(cache_key)
 

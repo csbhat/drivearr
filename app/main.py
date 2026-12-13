@@ -25,7 +25,7 @@ from .config import MEDIA_TYPE_MAP, hash_password, settings
 from .db import Database
 from .jellyfin_client import JellyfinClient
 from .notifier import is_notification_configured, send_notification
-from .poster_service import PosterService, is_valid_cache_key
+from .poster_service import PosterService, is_valid_cache_key, validate_artwork_rel
 from .rclone_client import RcloneClient
 from .rotator_service import RotatorService
 
@@ -80,6 +80,18 @@ def _sign_session_payload(payload_b64: str) -> str:
 
 def _session_epoch() -> str:
     return db.get_setting("session_epoch", "0")
+
+
+def _should_use_secure_cookie(request: Request) -> bool:
+    mode = settings.session_cookie_secure
+    if mode == "true":
+        return True
+    if mode == "false":
+        return False
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if forwarded_proto == "https":
+        return True
+    return request.url.scheme.lower() == "https"
 
 
 def _create_session_token(username: str, ttl_seconds: int) -> str:
@@ -329,7 +341,7 @@ async def auth_status(request: Request) -> dict:
 
 
 @app.post("/api/login")
-async def login(payload: LoginRequest) -> Response:
+async def login(payload: LoginRequest, request: Request) -> Response:
     if not settings.auth_enabled:
         return JSONResponse({"ok": True, "auth_enabled": False, "username": settings.admin_username})
 
@@ -346,23 +358,48 @@ async def login(payload: LoginRequest) -> Response:
         max_age=REMEMBER_TTL_SECONDS if payload.remember_me else None,
         httponly=True,
         samesite="lax",
+        secure=_should_use_secure_cookie(request),
         path="/",
     )
     return resp
 
 
 @app.post("/api/logout")
-async def logout() -> Response:
+async def logout(request: Request) -> Response:
     resp = JSONResponse({"ok": True})
-    resp.delete_cookie(key=SESSION_COOKIE_NAME, path="/", samesite="lax", httponly=True)
+    resp.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        path="/",
+        samesite="lax",
+        httponly=True,
+        secure=_should_use_secure_cookie(request),
+    )
     return resp
 
 
 @app.get("/api/health")
-async def get_health() -> dict:
+async def get_health(deep: bool = Query(default=False)) -> dict:
+    try:
+        if not db.check_ok():
+            raise RuntimeError("SQLite check failed")
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}") from exc
+
     library_path = settings.local_library_root
     usage = shutil.disk_usage(library_path if library_path.exists() else "/")
-    jf_status = await jellyfin_client.test_connection()
+    jf_configured = jellyfin_client.is_configured()
+    if deep:
+        jf_status = await jellyfin_client.test_connection()
+    else:
+        jf_status = {
+            "url": jellyfin_client.base_url,
+            "configured": jf_configured,
+            "reachable": None,
+            "authenticated": None,
+            "server_name": None,
+            "version": None,
+            "error": None if jf_configured else "Jellyfin API key not configured",
+        }
     expiry_job = scheduler.get_job("expiry_check")
     active = db.list_rotations(("queued", "importing", "active", "removing"))
     rclone_cfg_exists = settings.rclone_config_path.is_file()
@@ -520,9 +557,13 @@ async def get_poster(
     remote_path: str | None = Query(default=None),
     artwork_rel: str | None = Query(default=None),
 ):
-    """Serve cached poster image from /app/data/posters/ or resolve lazily from Jellyfin/local/Drive."""
+    """Serve cached poster image from /config/posters/ or resolve lazily from Jellyfin/local/Drive."""
     if not is_valid_cache_key(cache_key):
         raise HTTPException(status_code=400, detail="Invalid poster cache key")
+    try:
+        safe_artwork_rel = validate_artwork_rel(artwork_rel)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     meta = db.get_media_metadata(cache_key)
     cached_file = poster_service.resolve_cached_file(meta)
@@ -553,7 +594,7 @@ async def get_poster(
                 local_path=safe_local,
                 remote_path=safe_remote,
                 jellyfin_paths=jf_paths,
-                artwork_rel=artwork_rel,
+                artwork_rel=safe_artwork_rel,
             )
             cached_file = poster_service.resolve_cached_file(resolved_meta)
 
@@ -1050,6 +1091,7 @@ async def update_settings(payload: SettingsUpdateRequest, request: Request) -> R
 
     resp = JSONResponse({"ok": True, "jellyfin_status": jf_status, "auth_enabled": settings.auth_enabled})
     if auth_changed:
+        secure_cookie = _should_use_secure_cookie(request)
         if settings.auth_enabled:
             token = _create_session_token(settings.admin_username, SESSION_TTL_SECONDS)
             resp.set_cookie(
@@ -1057,10 +1099,17 @@ async def update_settings(payload: SettingsUpdateRequest, request: Request) -> R
                 value=token,
                 httponly=True,
                 samesite="lax",
+                secure=secure_cookie,
                 path="/",
             )
         else:
-            resp.delete_cookie(key=SESSION_COOKIE_NAME, path="/", samesite="lax", httponly=True)
+            resp.delete_cookie(
+                key=SESSION_COOKIE_NAME,
+                path="/",
+                samesite="lax",
+                httponly=True,
+                secure=secure_cookie,
+            )
     return resp
 
 

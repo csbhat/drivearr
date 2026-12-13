@@ -528,3 +528,357 @@ def test_export_conflict_mode_link(tmp_path: Path, monkeypatch) -> None:
     finally:
         main_mod.settings.bind_db(None)
         test_db.close()
+
+
+def test_import_disk_check_accounts_for_queued_and_inflight_bytes(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    import json
+    from app.rotator_service import RotatorService
+    from app.jellyfin_client import JellyfinClient
+    from app.poster_service import PosterService
+
+    cfg_dir = tmp_path / "config"
+    media_dir = tmp_path / "media"
+    (media_dir / "movies").mkdir(parents=True)
+    (media_dir / "tv").mkdir(parents=True)
+    cfg_dir.mkdir(parents=True)
+
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+    monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
+    monkeypatch.setenv("RCLONE_REMOTE", "remote_a:Media")
+    monkeypatch.setenv("MIN_FREE_DISK_GIB", "50")
+
+    import app.rotator_service as svc_mod
+    import app.rclone_client as rc_mod
+    svc_mod.settings.reload_env()
+    monkeypatch.setattr(rc_mod, "settings", svc_mod.settings)
+
+    test_db = Database(cfg_dir / "drivearr.db")
+    svc_mod.settings.bind_db(test_db)
+    rclone = RcloneClient(test_db)
+    jf = JellyfinClient(test_db)
+    posters = PosterService(test_db, rclone, jf, cache_dir=cfg_dir / "posters")
+    rotator = RotatorService(test_db, rclone, jf, posters)
+
+    gib = 1024 ** 3
+    # 120 GiB free on disk; 50 GiB min reserve -> 70 GiB usable before reservations
+    monkeypatch.setattr(rotator, "_get_free_disk_bytes", lambda: 120 * gib)
+
+    # Seed one queued (50 GiB remaining) and one importing (40 GiB total, 30 GiB done -> 10 GiB remaining)
+    # Total uncommitted = 60 GiB -> 120 - 60 = 60 GiB available (10 GiB above 50 GiB reserve)
+    test_db.create_rotation(
+        media_type="movie",
+        title="Queued Film",
+        folder_name="Queued Film (2024)",
+        remote_path="remote_a:Media/Movies/Queued Film (2024)",
+        local_path=str(media_dir / "movies" / "Queued Film (2024)"),
+        jellyfin_path="/media/movies/Queued Film (2024)",
+        expires_at=None,
+        pinned=True,
+        status="queued",
+        size_bytes=50 * gib,
+    )
+    test_db.create_rotation(
+        media_type="movie",
+        title="Importing Film",
+        folder_name="Importing Film (2024)",
+        remote_path="remote_a:Media/Movies/Importing Film (2024)",
+        local_path=str(media_dir / "movies" / "Importing Film (2024)"),
+        jellyfin_path="/media/movies/Importing Film (2024)",
+        expires_at=None,
+        pinned=True,
+        status="importing",
+        size_bytes=40 * gib,
+        progress_json=json.dumps({"bytes_transferred": 30 * gib, "total_bytes": 40 * gib}),
+    )
+    failed_row = test_db.create_rotation(
+        media_type="movie",
+        title="Retryable Film",
+        folder_name="Retryable Film (2024)",
+        remote_path="remote_a:Media/Movies/Retryable Film (2024)",
+        local_path=str(media_dir / "movies" / "Retryable Film (2024)"),
+        jellyfin_path="/media/movies/Retryable Film (2024)",
+        expires_at=None,
+        pinned=True,
+        status="failed",
+        size_bytes=12 * gib,
+    )
+
+    async def fake_list_remote_files(remote_path: str, **kwargs):
+        if "TooBig" in remote_path:
+            return [{"Name": "movie.mkv", "Size": 15 * gib}]
+        if "Retryable" in remote_path:
+            return [{"Name": "movie.mkv", "Size": 8 * gib}]
+        return [{"Name": "movie.mkv", "Size": 5 * gib}]
+
+    async def noop_import(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(rclone, "list_remote_files", fake_list_remote_files)
+    monkeypatch.setattr(rotator, "_run_import_task", noop_import)
+
+    try:
+        assert rotator._reserved_import_bytes() == 60 * gib
+
+        # 15 GiB > 10 GiB headroom -> blocked
+        try:
+            asyncio.run(
+                rotator.start_import(
+                    remote_path="remote_a:Media/Movies/TooBig (2024)",
+                    media_type="movie",
+                )
+            )
+            assert False, "Expected ValueError due to reserved queued/importing bytes"
+        except ValueError as exc:
+            assert "reserved by queued/importing jobs" in str(exc)
+
+        # Retryable 8 GiB <= 10 GiB headroom -> succeeds and excludes itself
+        retried = asyncio.run(rotator.retry_job(f"rotation:{failed_row['id']}"))
+        assert retried["item"]["status"] == "queued"
+
+        # Now reserved is 60 + 8 = 68 GiB (2 GiB headroom); 5 GiB fails
+        try:
+            asyncio.run(
+                rotator.start_import(
+                    remote_path="remote_a:Media/Movies/FitsBefore (2024)",
+                    media_type="movie",
+                )
+            )
+            assert False, "Expected ValueError after retried job reserved 8 GiB"
+        except ValueError as exc:
+            assert "Insufficient disk space" in str(exc)
+    finally:
+        svc_mod.settings.bind_db(None)
+        test_db.close()
+
+
+def test_artwork_rel_sanitization_and_https_cookies_and_health(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    cfg_dir = tmp_path / "config"
+    media_dir = tmp_path / "media"
+    (media_dir / "movies").mkdir(parents=True)
+    (media_dir / "tv").mkdir(parents=True)
+    rclone_dir = cfg_dir / "rclone"
+    rclone_dir.mkdir(parents=True)
+    (rclone_dir / "rclone.conf").write_text("[remote_a]\ntype = drive\n", encoding="utf-8")
+
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+    monkeypatch.setenv("RCLONE_CONFIG", str(rclone_dir / "rclone.conf"))
+    monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
+    monkeypatch.setenv("RCLONE_REMOTE", "remote_a:Media")
+    monkeypatch.setenv("JELLYFIN_URL", "http://jellyfin:8096")
+    monkeypatch.setenv("JELLYFIN_API_KEY", "jf-secret-key")
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv("ADMIN_PASSWORD", "secretpass")
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "auto")
+
+    import app.main as main_mod
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+    from app.poster_service import validate_artwork_rel
+
+    main_mod.settings.reload_env()
+    test_db = Database(cfg_dir / "drivearr.db")
+    monkeypatch.setattr(main_mod, "scheduler", AsyncIOScheduler(timezone="UTC"))
+    main_mod.settings.bind_db(test_db)
+    main_mod.db = test_db
+    main_mod.jellyfin_client.db = test_db
+    main_mod.rclone_client.db = test_db
+    main_mod.poster_service.db = test_db
+    main_mod.rotator.db = test_db
+
+    # Validate helper directly
+    assert validate_artwork_rel("Season 01/folder.jpg") == "Season 01/folder.jpg"
+    for bad_rel in ("../../etc/passwd", "/abs/poster.jpg", "sub\\poster.jpg", "..", "a//b.jpg"):
+        try:
+            validate_artwork_rel(bad_rel)
+            assert False, f"Expected ValueError for {bad_rel!r}"
+        except ValueError:
+            pass
+
+    jf_calls = 0
+
+    async def fake_jf_test(*args, **kwargs):
+        nonlocal jf_calls
+        jf_calls += 1
+        return {
+            "url": "http://jellyfin:8096",
+            "configured": True,
+            "reachable": True,
+            "authenticated": True,
+            "server_name": "MockJF",
+            "version": "10.10.0",
+            "error": None,
+        }
+
+    async def fake_copy_single(*args, **kwargs):
+        raise AssertionError("copy_single_file must not be called with invalid artwork_rel")
+
+    monkeypatch.setattr(main_mod.jellyfin_client, "test_connection", fake_jf_test)
+    monkeypatch.setattr(main_mod.rclone_client, "copy_single_file", fake_copy_single)
+
+    try:
+        # ensure_cached rejects bad artwork_rel directly
+        try:
+            asyncio.run(
+                main_mod.poster_service.ensure_cached(
+                    media_type="movie",
+                    folder_name="Arrival (2016)",
+                    remote_path="remote_a:Media/Movies/Arrival (2016)",
+                    artwork_rel="../secret.jpg",
+                )
+            )
+            assert False, "Expected ValueError from ensure_cached"
+        except ValueError:
+            pass
+
+        with TestClient(main_mod.app) as client:
+            # 1. /api/health default is fast/local-only (no Jellyfin network call)
+            res_fast = client.get("/api/health")
+            assert res_fast.status_code == 200
+            assert jf_calls == 0
+            assert res_fast.json()["jellyfin"]["configured"] is True
+            assert res_fast.json()["jellyfin"]["reachable"] is None
+
+            # 2. /api/health?deep=true calls Jellyfin
+            res_deep = client.get("/api/health?deep=true")
+            assert res_deep.status_code == 200
+            assert jf_calls == 1
+            assert res_deep.json()["jellyfin"]["authenticated"] is True
+            assert res_deep.json()["jellyfin"]["server_name"] == "MockJF"
+
+            # 3. Cookie Secure attribute respects SESSION_COOKIE_SECURE & X-Forwarded-Proto
+            res_http = client.post(
+                "/api/login",
+                json={"username": "admin", "password": "secretpass"},
+            )
+            assert res_http.status_code == 200
+            set_cookie_http = res_http.headers.get("set-cookie", "")
+            assert "drivearr_session=" in set_cookie_http
+            assert "Secure" not in set_cookie_http
+
+            res_https = client.post(
+                "/api/login",
+                json={"username": "admin", "password": "secretpass"},
+                headers={"X-Forwarded-Proto": "https"},
+            )
+            assert res_https.status_code == 200
+            set_cookie_https = res_https.headers.get("set-cookie", "")
+            assert "Secure" in set_cookie_https
+
+            monkeypatch.setenv("SESSION_COOKIE_SECURE", "true")
+            main_mod.settings.reload_env()
+            res_forced = client.post(
+                "/api/login",
+                json={"username": "admin", "password": "secretpass"},
+            )
+            assert res_forced.status_code == 200
+            assert "Secure" in res_forced.headers.get("set-cookie", "")
+
+            monkeypatch.setenv("SESSION_COOKIE_SECURE", "false")
+            main_mod.settings.reload_env()
+            res_disabled = client.post(
+                "/api/login",
+                json={"username": "admin", "password": "secretpass"},
+                headers={"X-Forwarded-Proto": "https"},
+            )
+            assert res_disabled.status_code == 200
+            assert "Secure" not in res_disabled.headers.get("set-cookie", "")
+
+            # 4. /api/posters rejects invalid artwork_rel with HTTP 400
+            key = make_cache_key("movie", "Arrival (2016)")
+            for bad in ("../../etc/passwd", "/poster.jpg", "a\\b.jpg"):
+                r_bad = client.get(f"/api/posters/{key}", params={"artwork_rel": bad})
+                assert r_bad.status_code == 400
+    finally:
+        main_mod.settings.bind_db(None)
+        test_db.close()
+
+
+def test_sqlite_busy_timeout_and_deferred_activity_pruning(tmp_path: Path) -> None:
+    db = Database(tmp_path / "drivearr.db")
+    try:
+        timeout_val = db._conn.execute("PRAGMA busy_timeout;").fetchone()[0]
+        assert timeout_val == 5000
+
+        for idx in range(512):
+            db.log_activity(level="info", event_type="import", title=f"Event {idx}", details="ok")
+
+        # Pruning should NOT happen automatically on insert
+        count_before = db._conn.execute("SELECT COUNT(*) FROM activity_log").fetchone()[0]
+        assert count_before == 512
+
+        pruned = db.prune_activity_log(max_rows=500)
+        assert pruned == 12
+        count_after = db._conn.execute("SELECT COUNT(*) FROM activity_log").fetchone()[0]
+        assert count_after == 500
+    finally:
+        db.close()
+
+
+def test_export_parity_ignores_transient_jellyfin_sidecars(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    import json
+    from app.rclone_client import EXPORT_EXCLUDES, is_ignored_export_relpath
+
+    movie_dir = tmp_path / "Movie (2024)"
+    trickplay_dir = movie_dir / "Movie (2024).trickplay" / "320 - 10x10"
+    extrafanart_dir = movie_dir / "extrafanart"
+    trickplay_dir.mkdir(parents=True)
+    extrafanart_dir.mkdir(parents=True)
+
+    video_bytes = b"main-movie-payload"
+    (movie_dir / "Movie (2024).mkv").write_bytes(video_bytes)
+    (movie_dir / "Movie (2024).nfo").write_text("<movie/>", encoding="utf-8")
+    (trickplay_dir / "0.jpg").write_bytes(b"tiles")
+    (extrafanart_dir / "fanart1.jpg").write_bytes(b"fanart")
+    (movie_dir / "scan.tmp").write_bytes(b"tmp")
+    (movie_dir / "upload.part").write_bytes(b"part")
+    (movie_dir / ".DS_Store").write_bytes(b"junk")
+
+    assert is_ignored_export_relpath("Movie (2024).nfo") is True
+    assert is_ignored_export_relpath("Movie (2024).trickplay/320 - 10x10/0.jpg") is True
+    assert is_ignored_export_relpath("extrafanart/fanart1.jpg") is True
+    assert is_ignored_export_relpath("scan.tmp") is True
+    assert is_ignored_export_relpath("upload.part") is True
+    assert is_ignored_export_relpath("Movie (2024).mkv") is False
+
+    cmd = RcloneClient._build_copy_cmd("/src", "remote:dst", extra_excludes=EXPORT_EXCLUDES)
+    assert "*.nfo" in cmd
+    assert "*.trickplay/**" in cmd
+    assert "extrafanart/**" in cmd
+    assert "*.tmp" in cmd
+    assert "*.part" in cmd
+
+    rclone = RcloneClient()
+
+    async def fake_run(cmd_name: str, *args: str, **kwargs):
+        assert cmd_name == "lsjson"
+        return (
+            0,
+            json.dumps(
+                [
+                    {
+                        "Path": "Movie (2024).mkv",
+                        "Name": "Movie (2024).mkv",
+                        "Size": len(video_bytes),
+                        "IsDir": False,
+                    }
+                ]
+            ),
+            "",
+        )
+
+    monkeypatch.setattr(rclone, "_run", fake_run)
+    ok, msg = asyncio.run(rclone.verify_all_local_files_on_remote(movie_dir, "remote_a:Media/Movies/Movie (2024)"))
+    assert ok is True, msg
+
+    # Ensure real media size mismatch still fails
+    (movie_dir / "Movie (2024).mkv").write_bytes(video_bytes + b"-extra")
+    ok_bad, msg_bad = asyncio.run(rclone.verify_all_local_files_on_remote(movie_dir, "remote_a:Media/Movies/Movie (2024)"))
+    assert ok_bad is False
+    assert "Movie (2024).mkv" in msg_bad
+

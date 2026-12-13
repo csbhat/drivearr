@@ -1676,6 +1676,57 @@ class RotatorService:
         )
         return count
 
+    def _reserved_import_bytes(self, *, exclude_rotation_id: int | None = None) -> int:
+        """Compute remaining uncommitted bytes across queued and in-flight imports."""
+        reserved = 0
+        for row in self.db.list_rotations(("queued", "importing")):
+            if exclude_rotation_id is not None and int(row["id"]) == exclude_rotation_id:
+                continue
+            expected = int(row.get("size_bytes") or 0)
+            transferred = 0
+            raw_prog = row.get("progress_json")
+            if raw_prog:
+                try:
+                    prog = json.loads(raw_prog) if isinstance(raw_prog, str) else raw_prog
+                    if isinstance(prog, dict):
+                        transferred = max(0, int(prog.get("bytes_transferred") or 0))
+                        if expected <= 0:
+                            expected = max(0, int(prog.get("total_bytes") or 0))
+                except (ValueError, TypeError):
+                    pass
+            reserved += max(0, expected - transferred)
+        return reserved
+
+    def _check_import_disk_space(
+        self,
+        folder_name: str,
+        expected_total: int,
+        *,
+        exclude_rotation_id: int | None = None,
+    ) -> None:
+        min_free_bytes = int(max(0.0, settings.min_free_disk_gib) * (1024 ** 3))
+        if min_free_bytes <= 0:
+            return
+        free_bytes = self._get_free_disk_bytes()
+        reserved_bytes = self._reserved_import_bytes(exclude_rotation_id=exclude_rotation_id)
+        available_bytes = max(0, free_bytes - reserved_bytes)
+        remaining_after = available_bytes - expected_total
+        if remaining_after < min_free_bytes:
+            shortfall = min_free_bytes - remaining_after
+            reserved_note = (
+                f" ({reserved_bytes / (1024 ** 3):.1f} GiB reserved by queued/importing jobs)"
+                if reserved_bytes > 0
+                else ""
+            )
+            raise ValueError(
+                f"Insufficient disk space for '{folder_name}' "
+                f"({expected_total / (1024 ** 3):.1f} GiB): "
+                f"{available_bytes / (1024 ** 3):.1f} GiB available{reserved_note} would drop to "
+                f"{max(0, remaining_after) / (1024 ** 3):.1f} GiB, below the "
+                f"{settings.min_free_disk_gib:g} GiB minimum "
+                f"({shortfall / (1024 ** 3):.1f} GiB more free space needed)"
+            )
+
     async def start_import(
         self,
         *,
@@ -1707,20 +1758,7 @@ class RotatorService:
             for f in remote_files
         )
         expected_total = sum(int(f.get("Size", 0) or 0) for f in remote_files)
-        min_free_bytes = int(max(0.0, settings.min_free_disk_gib) * (1024 ** 3))
-        if min_free_bytes > 0:
-            free_bytes = self._get_free_disk_bytes()
-            remaining_after = free_bytes - expected_total
-            if remaining_after < min_free_bytes:
-                shortfall = min_free_bytes - remaining_after
-                raise ValueError(
-                    f"Insufficient disk space for '{folder_name}' "
-                    f"({expected_total / (1024 ** 3):.1f} GiB): "
-                    f"{free_bytes / (1024 ** 3):.1f} GiB free now would drop to "
-                    f"{max(0, remaining_after) / (1024 ** 3):.1f} GiB, below the "
-                    f"{settings.min_free_disk_gib:g} GiB minimum "
-                    f"({shortfall / (1024 ** 3):.1f} GiB more free space needed)"
-                )
+        self._check_import_disk_space(folder_name, expected_total)
 
         initial_progress = {
             "bytes_transferred": 0,
@@ -2239,17 +2277,11 @@ class RotatorService:
                 for f in remote_files
             )
             expected_total = sum(int(f.get("Size", 0) or 0) for f in remote_files)
-            min_free_bytes = int(max(0.0, settings.min_free_disk_gib) * (1024 ** 3))
-            if min_free_bytes > 0:
-                free_bytes = self._get_free_disk_bytes()
-                remaining_after = free_bytes - expected_total
-                if remaining_after < min_free_bytes:
-                    shortfall = min_free_bytes - remaining_after
-                    raise ValueError(
-                        f"Insufficient disk space for '{row['folder_name']}' "
-                        f"({expected_total / (1024 ** 3):.1f} GiB): "
-                        f"{shortfall / (1024 ** 3):.1f} GiB more free space needed"
-                    )
+            self._check_import_disk_space(
+                row["folder_name"],
+                expected_total,
+                exclude_rotation_id=num_id,
+            )
 
             initial_progress = {
                 "bytes_transferred": 0,
@@ -2527,6 +2559,7 @@ class RotatorService:
                     )
             errors.extend(evict_errors)
             sync_res = await self.sync_leaving_soon()
+            self.db.prune_activity_log()
             return {
                 "checked": len(active_rows),
                 "watched_shortened": watched_shortened,

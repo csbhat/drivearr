@@ -202,9 +202,16 @@ function appendTitleAndYear(titleRow, title, year) {
   }
 }
 
+function setEmptyState(container, message) {
+  const el = document.createElement("div");
+  el.className = "empty-state";
+  el.textContent = message;
+  container.replaceChildren(el);
+}
+
 async function loadHealth() {
   try {
-    const data = await api("/api/health");
+    const data = await api("/api/health?deep=true");
     const free = formatBytes(data.disk.free_bytes);
     const total = formatBytes(data.disk.total_bytes);
     const pct = data.disk.total_bytes
@@ -263,7 +270,7 @@ async function loadHealth() {
 async function loadCatalog(forceRefresh = false) {
   const list = $("#catalog-list");
   if (!state.catalogItems.length || forceRefresh) {
-    list.innerHTML = `<div class="empty-state">Loading Drive catalog...</div>`;
+    setEmptyState(list, "Loading Drive catalog...");
   }
   try {
     const params = new URLSearchParams({
@@ -276,7 +283,7 @@ async function loadCatalog(forceRefresh = false) {
     renderCatalog();
   } catch (err) {
     if (!state.catalogItems.length) {
-      list.innerHTML = `<div class="empty-state">Failed to load catalog: ${err.message}</div>`;
+      setEmptyState(list, `Failed to load catalog: ${err.message}`);
     } else {
       toast(`Catalog refresh failed: ${err.message}`, "error");
     }
@@ -715,7 +722,7 @@ function patchJobDom(job) {
 async function loadLocalLibrary(forceRefresh = false) {
   const list = $("#local-list");
   if (!state.localItems.length || forceRefresh) {
-    list.innerHTML = `<div class="empty-state">Scanning local library &amp; comparing with Drive...</div>`;
+    setEmptyState(list, "Scanning local library & comparing with Drive...");
   }
   try {
     const params = new URLSearchParams({
@@ -730,7 +737,7 @@ async function loadLocalLibrary(forceRefresh = false) {
     syncPolling();
   } catch (err) {
     if (!state.localItems.length) {
-      list.innerHTML = `<div class="empty-state">Failed to scan local library: ${err.message}</div>`;
+      setEmptyState(list, `Failed to scan local library: ${err.message}`);
     } else {
       toast(`Local library refresh failed: ${err.message}`, "error");
     }
