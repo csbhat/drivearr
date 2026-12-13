@@ -17,7 +17,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -28,6 +28,11 @@ from .notifier import is_notification_configured, send_notification
 from .poster_service import PosterService, is_valid_cache_key, validate_artwork_rel
 from .rclone_client import RcloneClient
 from .rotator_service import RotatorService
+from .services.stream_service import (
+    StreamTokenExpiredError,
+    StreamTokenInvalidError,
+    sanitize_playlist_filename,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -102,6 +107,19 @@ def _sign_session_payload(payload_b64: str) -> str:
         hashlib.sha256,
     ).digest()
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def _request_base_url(request: Request) -> str:
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if proto not in {"http", "https"}:
+        proto = request.url.scheme.lower() or "http"
+    host = (
+        request.headers.get("x-forwarded-host", "").split(",")[0].strip()
+        or request.headers.get("host", "").strip()
+    )
+    if host:
+        return f"{proto}://{host}".rstrip("/")
+    return str(request.base_url).rstrip("/")
 
 
 def _session_epoch() -> str:
@@ -183,6 +201,7 @@ async def lifespan(_: FastAPI):
     rotator._spawn(rotator.sync_leaving_soon())
     yield
     scheduler.shutdown(wait=False)
+    await rotator.stream.stop()
     db.close()
 
 
@@ -193,7 +212,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 @app.middleware("http")
 async def auth_and_cache_middleware(request: Request, call_next):
     path = request.url.path
-    if settings.auth_enabled and path not in PUBLIC_PATHS:
+    if settings.auth_enabled and path not in PUBLIC_PATHS and not path.startswith("/api/stream/"):
         user = _verify_session_token(request.cookies.get(SESSION_COOKIE_NAME))
         if not user:
             if path.startswith("/api/"):
@@ -559,6 +578,82 @@ async def delete_catalog_folder(payload: DeleteCatalogRequest) -> dict:
     except Exception as exc:
         logger.exception("Failed to delete Drive folder")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get("/api/drive/stream-info")
+async def get_drive_stream_info(
+    request: Request,
+    remote_path: str = Query(...),
+) -> dict:
+    try:
+        epoch = await db.arun(_session_epoch)
+        return await rotator.stream.get_stream_info(
+            remote_path=remote_path,
+            base_url=_request_base_url(request),
+            session_epoch=epoch,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Failed to build Drive stream info")
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/drive/playlist.m3u")
+async def get_drive_playlist(
+    request: Request,
+    remote_path: str = Query(...),
+) -> Response:
+    try:
+        epoch = await db.arun(_session_epoch)
+        info = await rotator.stream.get_stream_info(
+            remote_path=remote_path,
+            base_url=_request_base_url(request),
+            session_epoch=epoch,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Failed to generate Drive M3U playlist")
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    m3u_content = rotator.stream.build_m3u_playlist(info)
+    safe_name = sanitize_playlist_filename(info.get("title") or info.get("folder_name") or "playlist")
+    return Response(
+        content=m3u_content,
+        media_type="audio/x-mpegurl",
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}.m3u"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.api_route("/api/stream/{token}/{filename}", methods=["GET", "HEAD"])
+async def stream_remote_file(token: str, filename: str, request: Request) -> Response:
+    try:
+        epoch = await db.arun(_session_epoch)
+        remote_rel_path = rotator.stream.verify_stream_token(token, expected_epoch=epoch)
+    except StreamTokenExpiredError as exc:
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
+    except StreamTokenInvalidError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    try:
+        status_code, headers, body_iter = await rotator.stream.open_upstream_stream(
+            method=request.method,
+            remote_rel_path=remote_rel_path,
+            range_header=request.headers.get("range"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("Upstream stream error for %s: %s", remote_rel_path, exc)
+        raise HTTPException(status_code=502, detail="Upstream stream unavailable") from exc
+
+    if request.method.upper() == "HEAD":
+        return Response(status_code=status_code, headers=headers)
+    return StreamingResponse(body_iter, status_code=status_code, headers=headers)
 
 
 @app.post("/api/metadata/refresh")
@@ -1124,6 +1219,7 @@ async def update_settings(payload: SettingsUpdateRequest, request: Request) -> R
 
     if settings.rclone_remote != prev_remote:
         await rclone_client.invalidate_cache()
+        await rotator.stream.restart_if_needed()
     if settings.jellyfin_url != prev_jf_url or jellyfin_client.get_api_key() != prev_jf_key:
         jellyfin_client.invalidate_cache()
     if settings.expiry_check_interval_minutes != prev_interval and scheduler.running:

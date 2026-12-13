@@ -1409,3 +1409,231 @@ def test_jellyfin_public_url_and_local_jellyfin_item_ids(tmp_path: Path, monkeyp
         test_db.close()
 
 
+def test_stream_token_signing_validation_expiry_and_tampering(tmp_path: Path, monkeypatch) -> None:
+    import time
+
+    from app.services.stream_service import (
+        StreamTokenExpiredError,
+        StreamTokenInvalidError,
+        validate_stream_rel_path,
+    )
+
+    test_db, _, _, _, rotator, _, svc_mod = _setup_isolated_rotator(tmp_path, monkeypatch)
+    try:
+        # Path traversal & invalid hierarchy rejected
+        for bad_rel in (
+            "../secret.mkv",
+            "Movies/../../etc/passwd",
+            "/Movies/Show/ep.mkv",
+            "Movies\\Film\\film.mkv",
+            "Extras/Title/video.mkv",
+            "Movies/NoFile",
+        ):
+            try:
+                validate_stream_rel_path(bad_rel)
+                assert False, f"Expected ValueError for {bad_rel!r}"
+            except ValueError:
+                pass
+
+        valid_rel = "Movies/Arrival (2016)/Arrival (2016).mkv"
+        token = rotator.stream.create_stream_token(valid_rel, session_epoch="3", ttl_hours=2)
+        assert rotator.stream.verify_stream_token(token, expected_epoch="3") == valid_rel
+
+        # Tampered signature -> StreamTokenInvalidError (403)
+        payload_b64, sig_b64 = token.split(".", 1)
+        tampered = f"{payload_b64}.{'A' if sig_b64[0] != 'A' else 'B'}{sig_b64[1:]}"
+        try:
+            rotator.stream.verify_stream_token(tampered, expected_epoch="3")
+            assert False, "Expected StreamTokenInvalidError on tampered token"
+        except StreamTokenInvalidError:
+            pass
+
+        # Mismatched session epoch -> StreamTokenInvalidError (403)
+        try:
+            rotator.stream.verify_stream_token(token, expected_epoch="4")
+            assert False, "Expected StreamTokenInvalidError on epoch mismatch"
+        except StreamTokenInvalidError:
+            pass
+
+        # Expired token -> StreamTokenExpiredError (410)
+        monkeypatch.setattr(time, "time", lambda: 1000000.0)
+        exp_token = rotator.stream.create_stream_token(valid_rel, session_epoch="3", ttl_hours=1)
+        monkeypatch.setattr(time, "time", lambda: 1000000.0 + 3601.0)
+        try:
+            rotator.stream.verify_stream_token(exp_token, expected_epoch="3")
+            assert False, "Expected StreamTokenExpiredError on expired token"
+        except StreamTokenExpiredError:
+            pass
+    finally:
+        svc_mod.settings.bind_db(None)
+        test_db.close()
+
+
+def test_stream_endpoints_range_proxy_natural_sort_and_m3u(tmp_path: Path, monkeypatch) -> None:
+    import json
+    import time
+
+    import httpx
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    import app.main as main_mod
+
+    cfg_dir = tmp_path / "config"
+    media_dir = tmp_path / "media"
+    (media_dir / "movies").mkdir(parents=True)
+    (media_dir / "tv").mkdir(parents=True)
+    rclone_dir = cfg_dir / "rclone"
+    rclone_dir.mkdir(parents=True)
+    (rclone_dir / "rclone.conf").write_text("[remote_a]\ntype = drive\n", encoding="utf-8")
+
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+    monkeypatch.setenv("RCLONE_CONFIG", str(rclone_dir / "rclone.conf"))
+    monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
+    monkeypatch.setenv("RCLONE_REMOTE", "remote_a:Media")
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv("ADMIN_PASSWORD", "secretpass")
+
+    main_mod.settings.reload_env()
+    test_db = Database(cfg_dir / "drivearr.db")
+    monkeypatch.setattr(main_mod, "scheduler", AsyncIOScheduler(timezone="UTC"))
+    main_mod.settings.bind_db(test_db)
+    main_mod.db = test_db
+    main_mod.jellyfin_client.db = test_db
+    main_mod.rclone_client.db = test_db
+    main_mod.poster_service.db = test_db
+    main_mod.rotator.db = test_db
+
+    async def fake_run(cmd: str, *args: str, **kwargs):
+        if cmd == "lsjson":
+            return (
+                0,
+                json.dumps(
+                    [
+                        {"Path": "Season 10/Show S10E01.mkv", "Name": "Show S10E01.mkv", "Size": 300, "IsDir": False},
+                        {"Path": "Season 2/Show S02E10.mkv", "Name": "Show S02E10.mkv", "Size": 200, "IsDir": False},
+                        {"Path": "Season 2/Show S02E02.mkv", "Name": "Show S02E02.mkv", "Size": 100, "IsDir": False},
+                        {"Path": "Season 2/poster.jpg", "Name": "poster.jpg", "Size": 50, "IsDir": False},
+                    ]
+                ),
+                "",
+            )
+        return 0, "", ""
+
+    recorded_upstream: list[tuple[str, str, str | None]] = []
+    full_payload = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+    def mock_upstream_handler(request: httpx.Request) -> httpx.Response:
+        rng = request.headers.get("range")
+        recorded_upstream.append((request.method, str(request.url), rng))
+        if rng == "bytes=10-19":
+            chunk = full_payload[10:20]
+            return httpx.Response(
+                206,
+                content=chunk if request.method != "HEAD" else b"",
+                headers={
+                    "Content-Type": "video/x-matroska",
+                    "Content-Length": str(len(chunk)),
+                    "Content-Range": f"bytes 10-19/{len(full_payload)}",
+                    "Accept-Ranges": "bytes",
+                },
+            )
+        return httpx.Response(
+            200,
+            content=full_payload if request.method != "HEAD" else b"",
+            headers={
+                "Content-Type": "video/x-matroska",
+                "Content-Length": str(len(full_payload)),
+                "Accept-Ranges": "bytes",
+            },
+        )
+
+    async def fake_ensure_running() -> int:
+        return 49152
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(mock_upstream_handler))
+    monkeypatch.setattr(main_mod.rclone_client, "_run", fake_run)
+    monkeypatch.setattr(main_mod.rotator.stream, "ensure_running", fake_ensure_running)
+    monkeypatch.setattr(main_mod.rotator.stream, "_http_client", mock_client)
+
+    try:
+        with TestClient(main_mod.app) as client:
+            target_show = "remote_a:Media/Shows/Andor (2022)"
+
+            # 1. Auth required for stream-info and playlist.m3u
+            assert client.get("/api/drive/stream-info", params={"remote_path": target_show}).status_code == 401
+            assert client.get("/api/drive/playlist.m3u", params={"remote_path": target_show}).status_code == 401
+
+            # Login as admin
+            assert client.post("/api/login", json={"username": "admin", "password": "secretpass"}).status_code == 200
+
+            # 2. stream-info naturally sorts episodes, builds host-aware URLs and iina:// URLs
+            info_res = client.get(
+                "/api/drive/stream-info",
+                params={"remote_path": target_show},
+                headers={"Host": "zorin:8098", "X-Forwarded-Proto": "http"},
+            )
+            assert info_res.status_code == 200
+            info = info_res.json()
+            assert info["title"] == "Andor (2022)"
+            assert info["is_series"] is True
+            assert [f["name"] for f in info["files"]] == [
+                "Season 2/Show S02E02.mkv",
+                "Season 2/Show S02E10.mkv",
+                "Season 10/Show S10E01.mkv",
+            ]
+            first = info["files"][0]
+            assert first["stream_url"].startswith("http://zorin:8098/api/stream/")
+            assert first["iina_url"].startswith("iina://weblink?url=http%3A%2F%2Fzorin%3A8098%2Fapi%2Fstream%2F")
+            assert info["playlist_url"] == "http://zorin:8098/api/drive/playlist.m3u?remote_path=remote_a%3AMedia%2FShows%2FAndor+%282022%29"
+
+            # 3. playlist.m3u formatting and headers
+            m3u_res = client.get(
+                "/api/drive/playlist.m3u",
+                params={"remote_path": target_show},
+                headers={"Host": "192.168.1.35:8098"},
+            )
+            assert m3u_res.status_code == 200
+            assert "audio/x-mpegurl" in m3u_res.headers.get("content-type", "")
+            assert 'filename="Andor 2022.m3u"' in m3u_res.headers.get("content-disposition", "")
+            lines = m3u_res.text.strip().splitlines()
+            assert lines[0] == "#EXTM3U"
+            assert lines[1] == "#EXTINF:-1,Season 2/Show S02E02.mkv"
+            assert lines[2].startswith("http://192.168.1.35:8098/api/stream/")
+            assert lines[3] == "#EXTINF:-1,Season 2/Show S02E10.mkv"
+            assert lines[5] == "#EXTINF:-1,Season 10/Show S10E01.mkv"
+
+            # 4. External player stream endpoint works WITHOUT cookies (Range -> 206, HEAD -> 200)
+            client.cookies.clear()
+            stream_path = first["stream_url"].replace("http://zorin:8098", "")
+            range_res = client.get(stream_path, headers={"Range": "bytes=10-19"})
+            assert range_res.status_code == 206
+            assert range_res.content == full_payload[10:20]
+            assert range_res.headers.get("content-range") == f"bytes 10-19/{len(full_payload)}"
+            assert range_res.headers.get("accept-ranges") == "bytes"
+            assert recorded_upstream[-1][0] == "GET"
+            assert "127.0.0.1:49152/Shows/Andor%20%282022%29/Season%202/Show%20S02E02.mkv" in recorded_upstream[-1][1]
+            assert recorded_upstream[-1][2] == "bytes=10-19"
+
+            head_res = client.head(stream_path)
+            assert head_res.status_code == 200
+            assert head_res.headers.get("accept-ranges") == "bytes"
+            assert recorded_upstream[-1][0] == "HEAD"
+
+            # 5. Tampered -> 403, Expired -> 410
+            assert client.get("/api/stream/invalid.sig/video.mkv").status_code == 403
+            real_now = time.time()
+            monkeypatch.setattr(time, "time", lambda: real_now - 7200.0)
+            exp_tok = main_mod.rotator.stream.create_stream_token(
+                "Shows/Andor (2022)/Season 2/Show S02E02.mkv",
+                session_epoch="0",
+                ttl_hours=1,
+            )
+            monkeypatch.setattr(time, "time", lambda: real_now)
+            assert client.get(f"/api/stream/{exp_tok}/Show%20S02E02.mkv").status_code == 410
+    finally:
+        main_mod.settings.bind_db(None)
+        test_db.close()
+
+

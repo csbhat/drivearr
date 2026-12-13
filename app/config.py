@@ -178,6 +178,7 @@ class Settings:
         self._env_telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
         self._env_telegram_chat_id: str = os.getenv("TELEGRAM_CHAT_ID", "").strip()
         self._env_catalog_cache_ttl_seconds: int = max(10, _env_int("CATALOG_CACHE_TTL_SECONDS", 600))
+        self._env_stream_token_ttl_hours: int = max(1, _env_int("STREAM_TOKEN_TTL_HOURS", 6))
         raw_cookie_secure = os.getenv("SESSION_COOKIE_SECURE", "auto").strip().lower()
         if raw_cookie_secure in {"1", "true", "yes", "on"}:
             self._env_session_cookie_secure: str = "true"
@@ -303,6 +304,10 @@ class Settings:
     @property
     def catalog_cache_ttl_seconds(self) -> int:
         return self._get_int("catalog_cache_ttl_seconds", self._env_catalog_cache_ttl_seconds, minimum=10)
+
+    @property
+    def stream_token_ttl_hours(self) -> int:
+        return self._get_int("stream_token_ttl_hours", self._env_stream_token_ttl_hours, minimum=1)
 
     @property
     def session_cookie_secure(self) -> str:

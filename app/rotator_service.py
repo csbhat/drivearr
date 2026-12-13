@@ -12,7 +12,7 @@ from .jellyfin_client import JellyfinClient
 from .notifier import send_notification
 from .poster_service import PosterService
 from .rclone_client import RcloneClient
-from .services import CatalogService, ExpiryService, ExportService, ImportService
+from .services import CatalogService, ExpiryService, ExportService, ImportService, StreamService
 from .services.common import (
     assert_safe_library_child,
     compute_expires_at,
@@ -63,6 +63,7 @@ class RotatorService:
         self.imports = ImportService(self)
         self.exports = ExportService(self)
         self.expiry = ExpiryService(self)
+        self.stream = StreamService(self)
 
     def _log(self, level: str, event_type: str, title: str, details: str = "") -> None:
         try:

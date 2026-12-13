@@ -4,6 +4,7 @@ import {
   appendTitleAndYear,
   buildJellyfinItemUrl,
   catalogCardId,
+  copyTextToClipboard,
   createCardCheckbox,
   createPosterThumb,
   createProgressBox,
@@ -236,6 +237,16 @@ export function renderCatalog() {
       );
     }
     if (!isImporting) {
+      if (item.has_video || Number(item.video_count || 0) > 0) {
+        const streamBtn = makeButton("Stream", "btn-stream btn-sm", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openStreamPopover(item, streamBtn);
+        });
+        streamBtn.title = `Stream "${item.folder_name}" directly from Drive`;
+        actions.appendChild(streamBtn);
+      }
+
       const refreshMetaBtn = makeButton("Refresh Metadata", "btn-outline btn-sm", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -278,6 +289,188 @@ export function renderCatalog() {
   }
   ui.updateBulkBar();
   scheduleScrollNavUpdate();
+}
+
+let activeStreamPopover = null;
+let cleanupStreamListeners = null;
+
+export function closeStreamPopover() {
+  if (cleanupStreamListeners) {
+    cleanupStreamListeners();
+    cleanupStreamListeners = null;
+  }
+  if (activeStreamPopover) {
+    activeStreamPopover.remove();
+    activeStreamPopover = null;
+  }
+}
+
+function positionStreamPopover(pop, anchorEl) {
+  const rect = anchorEl.getBoundingClientRect();
+  const popRect = pop.getBoundingClientRect();
+  const margin = 10;
+  let left = rect.right - popRect.width;
+  if (left < margin) left = margin;
+  if (left + popRect.width > window.innerWidth - margin) {
+    left = Math.max(margin, window.innerWidth - popRect.width - margin);
+  }
+  let top = rect.bottom + 6;
+  if (top + popRect.height > window.innerHeight - margin) {
+    top = Math.max(margin, rect.top - popRect.height - 6);
+  }
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+export async function openStreamPopover(item, anchorBtn) {
+  const wasSameAnchor = activeStreamPopover && activeStreamPopover.dataset.remotePath === item.remote_path;
+  closeStreamPopover();
+  if (wasSameAnchor) return;
+
+  const pop = document.createElement("div");
+  pop.className = "stream-popover";
+  pop.dataset.remotePath = item.remote_path;
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", `Stream ${item.display_title}`);
+
+  const header = document.createElement("div");
+  header.className = "stream-popover-header";
+  const titleEl = document.createElement("strong");
+  titleEl.textContent = item.display_title || item.folder_name;
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "icon-btn";
+  closeBtn.textContent = "×";
+  closeBtn.setAttribute("aria-label", "Close");
+  closeBtn.addEventListener("click", closeStreamPopover);
+  header.appendChild(titleEl);
+  header.appendChild(closeBtn);
+
+  const body = document.createElement("div");
+  body.className = "stream-popover-body";
+  const statusLine = document.createElement("div");
+  statusLine.className = "stream-popover-status";
+  statusLine.textContent = "Preparing stream URLs...";
+  body.appendChild(statusLine);
+
+  pop.appendChild(header);
+  pop.appendChild(body);
+  document.body.appendChild(pop);
+  activeStreamPopover = pop;
+  positionStreamPopover(pop, anchorBtn);
+
+  const onDocClick = (e) => {
+    if (!pop.contains(e.target) && e.target !== anchorBtn) {
+      closeStreamPopover();
+    }
+  };
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") closeStreamPopover();
+  };
+  const onWindowChange = () => closeStreamPopover();
+
+  document.addEventListener("click", onDocClick);
+  document.addEventListener("keydown", onKeyDown);
+  window.addEventListener("resize", onWindowChange);
+  cleanupStreamListeners = () => {
+    document.removeEventListener("click", onDocClick);
+    document.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("resize", onWindowChange);
+  };
+
+  try {
+    const data = await api(`/api/drive/stream-info?remote_path=${encodeURIComponent(item.remote_path)}`);
+    if (activeStreamPopover !== pop) return;
+    body.replaceChildren();
+
+    const files = Array.isArray(data.files) ? data.files : [];
+    if (!files.length) {
+      statusLine.textContent = "No video files found.";
+      body.appendChild(statusLine);
+      positionStreamPopover(pop, anchorBtn);
+      return;
+    }
+
+    if (files.length === 1) {
+      const f = files[0];
+      const meta = document.createElement("div");
+      meta.className = "stream-popover-meta";
+      meta.textContent = `${f.filename || f.name} · ${formatBytes(f.size)}`;
+      body.appendChild(meta);
+
+      const actionCol = document.createElement("div");
+      actionCol.className = "stream-popover-actions";
+
+      const iinaLink = makeLinkButton("Open in IINA", "btn-primary btn-sm", f.iina_url);
+      iinaLink.removeAttribute("target");
+      iinaLink.removeAttribute("rel");
+      actionCol.appendChild(iinaLink);
+
+      actionCol.appendChild(
+        makeButton("Copy Stream URL", "btn-secondary btn-sm", async () => {
+          const copied = await copyTextToClipboard(f.stream_url);
+          toast(copied ? "Copied signed stream URL" : "Clipboard copy failed", copied ? "ok" : "error");
+          if (copied) closeStreamPopover();
+        })
+      );
+
+      const m3uLink = makeLinkButton("Download .m3u", "btn-outline btn-sm", data.playlist_url);
+      m3uLink.setAttribute("download", "");
+      m3uLink.removeAttribute("target");
+      actionCol.appendChild(m3uLink);
+
+      body.appendChild(actionCol);
+    } else {
+      const topRow = document.createElement("div");
+      topRow.className = "stream-popover-actions";
+      const m3uLink = makeLinkButton(
+        `Download .m3u (${files.length} episodes)`,
+        "btn-primary btn-sm",
+        data.playlist_url
+      );
+      m3uLink.setAttribute("download", "");
+      m3uLink.removeAttribute("target");
+      topRow.appendChild(m3uLink);
+      body.appendChild(topRow);
+
+      const epList = document.createElement("div");
+      epList.className = "stream-episode-list";
+      for (const f of files) {
+        const epRow = document.createElement("div");
+        epRow.className = "stream-episode-row";
+
+        const epName = document.createElement("div");
+        epName.className = "stream-episode-name";
+        epName.textContent = f.name;
+        epName.title = `${f.name} (${formatBytes(f.size)})`;
+
+        const epBtns = document.createElement("div");
+        epBtns.className = "stream-episode-btns";
+        const iinaLink = makeLinkButton("IINA", "btn-watch btn-sm", f.iina_url, `Open ${f.name} in IINA`);
+        iinaLink.removeAttribute("target");
+        iinaLink.removeAttribute("rel");
+        epBtns.appendChild(iinaLink);
+        epBtns.appendChild(
+          makeButton("Copy", "btn-outline btn-sm", async () => {
+            const copied = await copyTextToClipboard(f.stream_url);
+            toast(copied ? `Copied URL for ${f.filename || f.name}` : "Clipboard copy failed", copied ? "ok" : "error");
+          })
+        );
+
+        epRow.appendChild(epName);
+        epRow.appendChild(epBtns);
+        epList.appendChild(epRow);
+      }
+      body.appendChild(epList);
+    }
+    positionStreamPopover(pop, anchorBtn);
+  } catch (err) {
+    if (activeStreamPopover !== pop) return;
+    statusLine.className = "stream-popover-error";
+    statusLine.textContent = err.message || "Failed to generate stream link";
+    body.replaceChildren(statusLine);
+    positionStreamPopover(pop, anchorBtn);
+  }
 }
 
 export function normalizeCatalogGroupTitle(raw) {
