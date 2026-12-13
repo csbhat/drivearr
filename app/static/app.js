@@ -49,7 +49,7 @@ import {
   testNotificationFromSettings,
   testRcloneFromSettings,
 } from "./js/settings.js";
-import { SORT_STORAGE_KEYS, saveSort, state, ui } from "./js/state.js";
+import { SORT_STORAGE_KEYS, VIEW_STORAGE_KEYS, savePref, saveSort, state, ui } from "./js/state.js";
 
 Object.assign(ui, {
   cancelJob,
@@ -115,6 +115,79 @@ function initEvents() {
     saveSort(SORT_STORAGE_KEYS.local, state.localSort);
     renderLocalLibrary();
   });
+
+  const wireViewControls = (
+    toggleSel,
+    thumbsSel,
+    modeKey,
+    thumbsKey,
+    getMode,
+    setMode,
+    getThumbs,
+    setThumbs,
+    onRender
+  ) => {
+    const toggleEl = $(toggleSel);
+    if (toggleEl) {
+      const syncBtns = () => {
+        const cur = getMode();
+        toggleEl.querySelectorAll("[data-view]").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.view === cur);
+        });
+      };
+      syncBtns();
+      toggleEl.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-view]");
+        if (!btn) return;
+        const nextMode = btn.dataset.view === "grid" ? "grid" : "list";
+        if (nextMode === getMode()) return;
+        setMode(nextMode);
+        savePref(modeKey, nextMode);
+        syncBtns();
+        onRender();
+      });
+    }
+
+    const thumbsBtn = $(thumbsSel);
+    if (thumbsBtn) {
+      const syncThumbs = () => {
+        const enabled = Boolean(getThumbs());
+        thumbsBtn.classList.toggle("active", enabled);
+        thumbsBtn.setAttribute("aria-pressed", enabled ? "true" : "false");
+      };
+      syncThumbs();
+      thumbsBtn.addEventListener("click", () => {
+        const next = !getThumbs();
+        setThumbs(next);
+        savePref(thumbsKey, next ? "on" : "off");
+        syncThumbs();
+        onRender();
+      });
+    }
+  };
+
+  wireViewControls(
+    "#local-view-toggle",
+    "#local-thumbs-toggle",
+    VIEW_STORAGE_KEYS.localMode,
+    VIEW_STORAGE_KEYS.localThumbs,
+    () => state.localViewMode,
+    (v) => { state.localViewMode = v; },
+    () => state.localShowThumbs,
+    (v) => { state.localShowThumbs = v; },
+    renderLocalLibrary
+  );
+  wireViewControls(
+    "#catalog-view-toggle",
+    "#catalog-thumbs-toggle",
+    VIEW_STORAGE_KEYS.catalogMode,
+    VIEW_STORAGE_KEYS.catalogThumbs,
+    () => state.catalogViewMode,
+    (v) => { state.catalogViewMode = v; },
+    () => state.catalogShowThumbs,
+    (v) => { state.catalogShowThumbs = v; },
+    renderCatalog
+  );
 
   $("#show-history-toggle").addEventListener("change", (e) => {
     state.showHistory = e.target.checked;

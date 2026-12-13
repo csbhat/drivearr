@@ -98,7 +98,7 @@ export function makeButton(label, cls, onClick) {
   return btn;
 }
 
-export function createPosterThumb(posterUrl, mediaType, title) {
+export function createPosterThumb(posterUrl, mediaType, title, showImage = true) {
   const wrap = document.createElement("div");
   wrap.className = "item-poster";
 
@@ -107,7 +107,7 @@ export function createPosterThumb(posterUrl, mediaType, title) {
   fallback.textContent = mediaType === "tv" ? "TV" : "MOV";
   wrap.appendChild(fallback);
 
-  if (posterUrl) {
+  if (showImage && posterUrl) {
     const img = document.createElement("img");
     img.src = posterUrl;
     img.alt = `${title || "Media"} poster`;

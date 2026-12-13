@@ -226,6 +226,9 @@ export function buildUnifiedLocalItems() {
 export function renderLocalLibrary() {
   const list = $("#local-list");
   list.innerHTML = "";
+  const isGrid = state.localViewMode === "grid";
+  const showThumbs = state.localShowThumbs;
+  list.classList.toggle("grid-view", isGrid);
   updateLocalSummaryBar();
 
   const unified = buildUnifiedLocalItems();
@@ -361,7 +364,9 @@ export function renderLocalLibrary() {
       driveBadge.className = "badge badge-local";
       driveBadge.textContent = "Local Only";
     }
-    titleRow.appendChild(driveBadge);
+    if (!isGrid) {
+      titleRow.appendChild(driveBadge);
+    }
 
     if (rot && rot.played) {
       const watchedBadge = makeBadge("Watched", "badge-watched");
@@ -501,7 +506,13 @@ export function renderLocalLibrary() {
     }
 
     card.appendChild(createCardCheckbox(itemKeyForTab("local", item), card, item.display_title));
-    card.appendChild(createPosterThumb(item.poster_url, item.media_type, item.display_title));
+    if (isGrid) {
+      const posterEl = createPosterThumb(item.poster_url, item.media_type, item.display_title, showThumbs);
+      posterEl.appendChild(driveBadge);
+      card.appendChild(posterEl);
+    } else if (showThumbs) {
+      card.appendChild(createPosterThumb(item.poster_url, item.media_type, item.display_title, true));
+    }
     card.appendChild(main);
     card.appendChild(actions);
     list.appendChild(card);

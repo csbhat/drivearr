@@ -1,4 +1,4 @@
-export function loadSavedSort(storageKey, allowed, fallback) {
+export function loadSavedPref(storageKey, allowed, fallback) {
   try {
     const val = window.localStorage.getItem(storageKey);
     if (val && allowed.includes(val)) return val;
@@ -8,7 +8,7 @@ export function loadSavedSort(storageKey, allowed, fallback) {
   return fallback;
 }
 
-export function saveSort(storageKey, value) {
+export function savePref(storageKey, value) {
   try {
     window.localStorage.setItem(storageKey, value);
   } catch (_) {
@@ -16,9 +16,19 @@ export function saveSort(storageKey, value) {
   }
 }
 
+export const loadSavedSort = loadSavedPref;
+export const saveSort = savePref;
+
 export const SORT_STORAGE_KEYS = {
   catalog: "drivearr_sort_catalog",
   local: "drivearr_sort_local",
+};
+
+export const VIEW_STORAGE_KEYS = {
+  catalogMode: "drivearr_view_catalog",
+  localMode: "drivearr_view_local",
+  catalogThumbs: "drivearr_thumbs_catalog",
+  localThumbs: "drivearr_thumbs_local",
 };
 
 export const state = {
@@ -28,11 +38,15 @@ export const state = {
   catalogType: "all",
   catalogStatus: "all",
   catalogQuery: "",
-  catalogSort: loadSavedSort(SORT_STORAGE_KEYS.catalog, ["title_asc", "size_desc", "size_asc"], "title_asc"),
+  catalogSort: loadSavedPref(SORT_STORAGE_KEYS.catalog, ["title_asc", "size_desc", "size_asc"], "title_asc"),
+  catalogViewMode: loadSavedPref(VIEW_STORAGE_KEYS.catalogMode, ["list", "grid"], "list"),
+  catalogShowThumbs: loadSavedPref(VIEW_STORAGE_KEYS.catalogThumbs, ["on", "off"], "on") !== "off",
   localType: "all",
   localStatus: "all",
   localQuery: "",
-  localSort: loadSavedSort(SORT_STORAGE_KEYS.local, ["title_asc", "expiry_asc", "size_desc", "size_asc"], "title_asc"),
+  localSort: loadSavedPref(SORT_STORAGE_KEYS.local, ["title_asc", "expiry_asc", "size_desc", "size_asc"], "title_asc"),
+  localViewMode: loadSavedPref(VIEW_STORAGE_KEYS.localMode, ["list", "grid"], "list"),
+  localShowThumbs: loadSavedPref(VIEW_STORAGE_KEYS.localThumbs, ["on", "off"], "on") !== "off",
   activityLevel: "all",
   activityType: "all",
   activityQuery: "",

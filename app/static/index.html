@@ -123,6 +123,16 @@
             <option value="size_asc">Size (Smallest)</option>
           </select>
 
+          <div class="view-controls">
+            <div class="view-toggle" id="local-view-toggle" role="group" aria-label="Local view mode">
+              <button class="view-toggle-btn active" data-view="list" type="button" title="List view">List</button>
+              <button class="view-toggle-btn" data-view="grid" type="button" title="Grid view">Grid</button>
+            </div>
+            <button class="chip active thumb-toggle-btn" id="local-thumbs-toggle" type="button" aria-pressed="true" title="Show or hide poster thumbnails">
+              Thumbnails
+            </button>
+          </div>
+
           <button class="btn btn-secondary btn-icon-refresh" id="refresh-local-btn" type="button" title="Refresh local library &amp; Drive status (Shift+Click to re-fetch all metadata)" aria-label="Refresh local library">&#x21bb;</button>
         </div>
 
@@ -162,6 +172,16 @@
             <option value="size_desc">Size (Largest)</option>
             <option value="size_asc">Size (Smallest)</option>
           </select>
+
+          <div class="view-controls">
+            <div class="view-toggle" id="catalog-view-toggle" role="group" aria-label="Drive view mode">
+              <button class="view-toggle-btn active" data-view="list" type="button" title="List view">List</button>
+              <button class="view-toggle-btn" data-view="grid" type="button" title="Grid view">Grid</button>
+            </div>
+            <button class="chip active thumb-toggle-btn" id="catalog-thumbs-toggle" type="button" aria-pressed="true" title="Show or hide poster thumbnails">
+              Thumbnails
+            </button>
+          </div>
 
           <button class="btn btn-secondary btn-icon-refresh" id="refresh-catalog-btn" type="button" title="Refresh Drive catalog (Shift+Click to re-fetch all metadata)" aria-label="Refresh Drive catalog">&#x21bb;</button>
         </div>

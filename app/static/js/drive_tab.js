@@ -43,6 +43,9 @@ export async function loadCatalog(forceRefresh = false) {
 export function renderCatalog() {
   const list = $("#catalog-list");
   list.innerHTML = "";
+  const isGrid = state.catalogViewMode === "grid";
+  const showThumbs = state.catalogShowThumbs;
+  list.classList.toggle("grid-view", isGrid);
 
   const filtered = sortItems(
     state.catalogItems.filter((item) => {
@@ -139,7 +142,9 @@ export function renderCatalog() {
     } else {
       statusBadge.classList.add("hidden");
     }
-    titleRow.appendChild(statusBadge);
+    if (!isGrid) {
+      titleRow.appendChild(statusBadge);
+    }
 
     main.appendChild(titleRow);
 
@@ -240,7 +245,13 @@ export function renderCatalog() {
     }
 
     card.appendChild(createCardCheckbox(item.remote_path, card, item.display_title));
-    card.appendChild(createPosterThumb(item.poster_url, item.media_type, item.display_title));
+    if (isGrid) {
+      const posterEl = createPosterThumb(item.poster_url, item.media_type, item.display_title, showThumbs);
+      posterEl.appendChild(statusBadge);
+      card.appendChild(posterEl);
+    } else if (showThumbs) {
+      card.appendChild(createPosterThumb(item.poster_url, item.media_type, item.display_title, true));
+    }
     card.appendChild(main);
     card.appendChild(actions);
     list.appendChild(card);
