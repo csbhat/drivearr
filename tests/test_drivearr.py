@@ -1283,12 +1283,13 @@ def test_static_asset_cache_busting_headers(tmp_path: Path, monkeypatch) -> None
             res_idx = client.get("/")
             assert res_idx.status_code == 200
             assert "no-cache" in res_idx.headers.get("cache-control", "")
-            assert f"/static/app.js?v={main_mod._ASSET_VERSION}" in res_idx.text
+            assert f'<script type="module" src="/static/app.js?v={main_mod._ASSET_VERSION}"' in res_idx.text
             assert f"/static/styles.css?v={main_mod._ASSET_VERSION}" in res_idx.text
 
-            res_js = client.get("/static/app.js")
-            assert res_js.status_code == 200
-            assert "no-cache" in res_js.headers.get("cache-control", "")
+            for asset in ("/static/app.js", "/static/js/state.js", "/static/js/api.js", "/static/js/dom.js"):
+                res_js = client.get(asset)
+                assert res_js.status_code == 200
+                assert "no-cache" in res_js.headers.get("cache-control", "")
     finally:
         main_mod.settings.bind_db(None)
         test_db.close()

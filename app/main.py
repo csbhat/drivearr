@@ -58,6 +58,11 @@ def _compute_asset_version() -> str:
         fpath = STATIC_DIR / fname
         if fpath.is_file():
             h.update(fpath.read_bytes())
+    js_dir = STATIC_DIR / "js"
+    if js_dir.is_dir():
+        for fpath in sorted(js_dir.glob("*.js")):
+            if fpath.is_file():
+                h.update(fpath.read_bytes())
     return h.hexdigest()[:12]
 
 
@@ -400,7 +405,7 @@ async def logout(request: Request) -> Response:
 @app.get("/api/health")
 async def get_health(deep: bool = Query(default=False)) -> dict:
     try:
-        if not db.check_ok():
+        if not await db.arun(db.check_ok):
             raise RuntimeError("SQLite check failed")
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}") from exc
@@ -421,7 +426,8 @@ async def get_health(deep: bool = Query(default=False)) -> dict:
             "error": None if jf_configured else "Jellyfin API key not configured",
         }
     expiry_job = scheduler.get_job("expiry_check")
-    active = db.list_rotations(("queued", "importing", "active", "removing"))
+    active = await db.arun(db.list_rotations, ("queued", "importing", "active", "removing"))
+    exporting_rows = await db.arun(db.list_exports, ("queued", "exporting"))
     rclone_cfg_exists = settings.rclone_config_path.is_file()
     return {
         "status": "ok",
@@ -451,7 +457,7 @@ async def get_health(deep: bool = Query(default=False)) -> dict:
         ),
         "active_count": sum(1 for r in active if r["status"] == "active"),
         "importing_count": sum(1 for r in active if r["status"] in ("queued", "importing")),
-        "exporting_count": len(db.list_exports(("queued", "exporting"))),
+        "exporting_count": len(exporting_rows),
         "last_leaving_soon_sync": rotator._last_sync_result,
     }
 
@@ -472,7 +478,7 @@ async def get_local_library(
 
 @app.get("/api/exports")
 async def list_exports() -> dict:
-    rows = db.list_exports()
+    rows = await db.arun(db.list_exports)
     return {"items": [rotator.enrich_export(r) for r in rows], "count": len(rows)}
 
 
@@ -585,7 +591,7 @@ async def get_poster(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    meta = db.get_media_metadata(cache_key)
+    meta = await db.arun(db.get_media_metadata, cache_key)
     cached_file = poster_service.resolve_cached_file(meta)
     if cached_file is None:
         eff_type = "tv" if cache_key.startswith("tv_") else "movie"
@@ -630,22 +636,24 @@ async def get_poster(
 @app.get("/api/rotations")
 async def list_rotations(include_history: bool = Query(default=False)) -> dict:
     statuses = None if include_history else ("queued", "importing", "active", "removing", "failed", "cancelled")
-    rows = db.list_rotations(statuses)
+    rows = await db.arun(db.list_rotations, statuses)
     jf_items = await jellyfin_client.get_library_index()
-    meta_maps = rotator._metadata_lookup_maps()
-    enriched = [
-        rotator.enrich_rotation(r, jf_items=jf_items, meta_maps=meta_maps)
-        for r in rows
-    ]
+    meta_maps = await db.arun(rotator.catalog.metadata_lookup_maps)
+    enriched = await asyncio.to_thread(
+        lambda: [
+            rotator.enrich_rotation(r, jf_items=jf_items, meta_maps=meta_maps)
+            for r in rows
+        ]
+    )
     return {"items": enriched, "count": len(enriched)}
 
 
 @app.get("/api/rotations/{rotation_id}")
 async def get_rotation_status(rotation_id: int) -> dict:
-    row = db.get_rotation(rotation_id)
+    row = await db.arun(db.get_rotation, rotation_id)
     if not row:
         raise HTTPException(status_code=404, detail="Rotation item not found")
-    return {"item": rotator.enrich_rotation(row)}
+    return {"item": await asyncio.to_thread(rotator.enrich_rotation, row)}
 
 
 @app.get("/api/jobs")
@@ -657,7 +665,7 @@ async def list_jobs(
     tracked_ids = [int(p.strip()) for p in ids.split(",") if p.strip().isdigit()]
     tracked_export_ids = [int(p.strip()) for p in export_ids.split(",") if p.strip().isdigit()]
 
-    rows = db.list_jobs(tracked_ids or None)
+    rows = await db.arun(db.list_jobs, tracked_ids or None)
     items = []
     for r in rows:
         enriched = rotator.enrich_rotation(r)
@@ -674,7 +682,7 @@ async def list_jobs(
             }
         )
 
-    exp_rows = db.list_export_jobs(tracked_export_ids or None)
+    exp_rows = await db.arun(db.list_export_jobs, tracked_export_ids or None)
     export_items = []
     for er in exp_rows:
         enriched_exp = rotator.enrich_export(er)
@@ -815,12 +823,12 @@ async def remove_rotation(rotation_id: int) -> dict:
 @app.delete("/api/rotations/{rotation_id}/history")
 async def delete_history_row(rotation_id: int) -> dict:
     """Allow dismissing a failed, cancelled, or already-removed record from the UI list."""
-    row = db.get_rotation(rotation_id)
+    row = await db.arun(db.get_rotation, rotation_id)
     if not row:
         raise HTTPException(status_code=404, detail="Record not found")
     if row["status"] not in ("failed", "removed", "cancelled"):
         raise HTTPException(status_code=400, detail="Only failed, cancelled, or removed records can be dismissed")
-    db.delete_history_row(rotation_id)
+    await db.arun(db.delete_history_row, rotation_id)
     return {"deleted": rotation_id}
 
 
@@ -834,7 +842,8 @@ async def trigger_expiry_job() -> dict:
 async def trigger_leaving_soon_sync() -> dict:
     result = await rotator.sync_leaving_soon()
     if result.get("synced"):
-        db.log_activity(
+        await db.arun(
+            db.log_activity,
             level="info",
             event_type="jellyfin",
             title="Synced Leaving Soon collection",
@@ -848,7 +857,7 @@ async def list_activity(
     limit: int = Query(default=100, ge=1, le=500),
     event_type: str | None = Query(default=None),
 ) -> dict:
-    items = db.list_activity(limit=limit, event_type=event_type)
+    items = await db.arun(db.list_activity, limit=limit, event_type=event_type)
     return {"items": items, "count": len(items)}
 
 
@@ -927,9 +936,14 @@ async def get_settings() -> dict:
     tg_token = settings.telegram_bot_token
     jf_status = await jellyfin_client.test_connection()
     rclone_info = await rclone_client.list_remotes()
+    subpaths = await db.arun(_load_rclone_remote_subpaths)
+    bwlimit_val = await db.arun(db.get_bwlimit, settings.rclone_bwlimit)
+    has_pwd = bool(
+        await db.arun(db.get_setting_raw, "admin_password_hash") or settings._env_admin_password
+    )
     return {
         "rclone_remote": settings.rclone_remote,
-        "rclone_remote_subpaths": _load_rclone_remote_subpaths(),
+        "rclone_remote_subpaths": subpaths,
         "rclone_config_exists": rclone_info["config_exists"],
         "rclone_config_path": rclone_info["config_path"],
         "rclone_remotes": rclone_info["remotes"],
@@ -949,7 +963,7 @@ async def get_settings() -> dict:
         "auto_evict_on_low_disk": settings.auto_evict_on_low_disk,
         "expiry_check_interval_minutes": settings.expiry_check_interval_minutes,
         "max_concurrent_jobs": settings.max_concurrent_jobs,
-        "rclone_bwlimit": db.get_bwlimit(settings.rclone_bwlimit),
+        "rclone_bwlimit": bwlimit_val,
         "catalog_cache_ttl_seconds": settings.catalog_cache_ttl_seconds,
         "webhook_url_masked": _mask_secret(webhook),
         "webhook_configured": bool(webhook),
@@ -959,7 +973,7 @@ async def get_settings() -> dict:
         "notifications_configured": is_notification_configured(),
         "auth_enabled": settings.auth_enabled,
         "admin_username": settings.admin_username,
-        "has_password_set": bool(db.get_setting_raw("admin_password_hash") or settings._env_admin_password),
+        "has_password_set": has_pwd,
     }
 
 
@@ -1091,7 +1105,7 @@ async def update_settings(payload: SettingsUpdateRequest, request: Request) -> R
             next_epoch = "1"
         updates["session_epoch"] = next_epoch
 
-    db.set_settings(updates)
+    await db.arun(db.set_settings, updates)
 
     if settings.rclone_remote != prev_remote:
         await rclone_client.invalidate_cache()
@@ -1135,7 +1149,7 @@ async def update_settings(payload: SettingsUpdateRequest, request: Request) -> R
 
 @app.get("/api/settings/bwlimit")
 async def get_bwlimit() -> dict:
-    return {"bwlimit": db.get_bwlimit(settings.rclone_bwlimit)}
+    return {"bwlimit": await db.arun(db.get_bwlimit, settings.rclone_bwlimit)}
 
 
 @app.post("/api/settings/bwlimit")
@@ -1144,5 +1158,5 @@ async def update_bwlimit(payload: BwLimitUpdateRequest) -> dict:
         cleaned = _validate_bwlimit(payload.bwlimit)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    saved = db.set_bwlimit(cleaned)
+    saved = await db.arun(db.set_bwlimit, cleaned)
     return {"bwlimit": saved}

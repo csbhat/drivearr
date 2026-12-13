@@ -1,0 +1,284 @@
+import { state, ui } from "./state.js";
+
+export const $ = (sel) => document.querySelector(sel);
+
+export function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return "0 B";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let idx = 0;
+  let val = Number(bytes);
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx += 1;
+  }
+  const decimals = idx === 0 ? 0 : 1;
+  return `${val.toFixed(decimals)} ${units[idx]}`;
+}
+
+export function formatSpeed(bps) {
+  if (!bps || bps <= 0) return "0 B/s";
+  return `${formatBytes(bps)}/s`;
+}
+
+export function formatEta(seconds) {
+  if (seconds === null || seconds === undefined || seconds < 0) return "--";
+  const total = Math.round(seconds);
+  if (total < 60) return `${total}s`;
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  if (mins < 60) return `${mins}m ${String(secs).padStart(2, "0")}s`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return `${hrs}h ${String(remMins).padStart(2, "0")}m`;
+}
+
+export function formatProgressLine(p) {
+  if (!p) return "Starting rclone copy...";
+  const done = formatBytes(p.bytes_transferred || 0);
+  const total = formatBytes(p.total_bytes || 0);
+  const pct = Number(p.percent || 0).toFixed(0);
+  const spd = formatSpeed(p.speed_bps || 0);
+  const eta = formatEta(p.eta_seconds);
+  return `${done} / ${total} · ${pct}% · ${spd} · ETA ${eta}`;
+}
+
+export function formatDate(iso) {
+  if (!iso) return "No expiry";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+export function formatCountdown(item) {
+  if (item.pinned) return "Expiry Paused";
+  if (item.days_remaining === null || item.days_remaining === undefined) return "No expiry";
+  const days = item.days_remaining;
+  if (days <= 0) return "Expired";
+  if (days < 1) {
+    const hours = Math.max(1, Math.round(days * 24));
+    return `${hours}h left`;
+  }
+  return `${Math.ceil(days)}d left`;
+}
+
+export function formatLocalTimestamp(iso) {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+export function toast(message, kind = "ok") {
+  const el = document.createElement("div");
+  el.className = `toast ${kind}`;
+  el.textContent = message;
+  $("#toast-container").appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+}
+
+export function makeBadge(text, cls = "") {
+  const span = document.createElement("span");
+  span.className = `badge ${cls}`.trim();
+  span.textContent = text;
+  return span;
+}
+
+export function makeButton(label, cls, onClick) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = `btn ${cls}`.trim();
+  btn.textContent = label;
+  btn.addEventListener("click", onClick);
+  return btn;
+}
+
+export function createPosterThumb(posterUrl, mediaType, title) {
+  const wrap = document.createElement("div");
+  wrap.className = "item-poster";
+
+  const fallback = document.createElement("div");
+  fallback.className = "poster-fallback";
+  fallback.textContent = mediaType === "tv" ? "TV" : "MOV";
+  wrap.appendChild(fallback);
+
+  if (posterUrl) {
+    const img = document.createElement("img");
+    img.src = posterUrl;
+    img.alt = `${title || "Media"} poster`;
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.addEventListener("load", () => {
+      img.classList.add("loaded");
+      fallback.classList.add("hidden");
+    });
+    img.addEventListener("error", () => {
+      img.remove();
+    });
+    wrap.appendChild(img);
+  }
+  return wrap;
+}
+
+export function appendTitleAndYear(titleRow, title, year) {
+  const titleEl = document.createElement("span");
+  titleEl.className = "item-title";
+  titleEl.textContent = title;
+  titleRow.appendChild(titleEl);
+
+  if (year) {
+    const yearEl = document.createElement("span");
+    yearEl.className = "item-year";
+    yearEl.textContent = `(${year})`;
+    titleRow.appendChild(yearEl);
+  }
+}
+
+export function setEmptyState(container, message) {
+  const el = document.createElement("div");
+  el.className = "empty-state";
+  el.textContent = message;
+  container.replaceChildren(el);
+}
+
+export function hashCardId(prefix, key) {
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = ((hash << 5) - hash + key.charCodeAt(i)) | 0;
+  }
+  return `${prefix}-${Math.abs(hash).toString(36)}`;
+}
+
+export function catalogCardId(remotePath) {
+  return hashCardId("catalog-card", remotePath);
+}
+
+export function localCardId(localPath) {
+  return hashCardId("local-card", localPath);
+}
+
+export function createProgressBox(progress, isVisible) {
+  const wrap = document.createElement("div");
+  wrap.className = isVisible ? "progress-wrap" : "progress-wrap hidden";
+  wrap.dataset.role = "progress-wrap";
+
+  const track = document.createElement("div");
+  track.className = "progress-track";
+  const fill = document.createElement("div");
+  fill.className = "progress-fill";
+  fill.dataset.role = "progress-fill";
+  const pct = progress ? Math.min(100, Math.max(0, Number(progress.percent || 0))) : 0;
+  fill.style.width = `${pct}%`;
+  track.appendChild(fill);
+
+  const statsEl = document.createElement("div");
+  statsEl.className = "progress-stats";
+  statsEl.dataset.role = "progress-stats";
+  statsEl.textContent = isVisible ? formatProgressLine(progress) : "";
+
+  wrap.appendChild(track);
+  wrap.appendChild(statsEl);
+  return wrap;
+}
+
+export function sortTitleKey(item) {
+  return String(item.metadata_title || item.display_title || item.title || item.folder_name || "").toLowerCase();
+}
+
+export function rotationExpiryRank(item) {
+  const rot = item && item.rotation ? item.rotation : item;
+  if (!rot || !rot.status) return [3, 0];
+  if (rot.status === "active") {
+    if (!rot.pinned && rot.expires_at) {
+      const ts = Date.parse(rot.expires_at);
+      if (!Number.isNaN(ts)) return [0, ts];
+    }
+    if (rot.pinned) return [2, Number.MAX_SAFE_INTEGER];
+    return [1, 0];
+  }
+  if (["queued", "importing", "removing"].includes(rot.status)) {
+    return [1, rot.id || 0];
+  }
+  if (["removed", "failed", "cancelled"].includes(rot.status)) {
+    return [4, -(rot.id || 0)];
+  }
+  return [3, 0];
+}
+
+export function sortItems(items, sortMode) {
+  return [...items].sort((a, b) => {
+    if (sortMode === "size_desc") {
+      const diff = Number(b.size_bytes || 0) - Number(a.size_bytes || 0);
+      return diff !== 0 ? diff : sortTitleKey(a).localeCompare(sortTitleKey(b));
+    }
+    if (sortMode === "size_asc") {
+      const diff = Number(a.size_bytes || 0) - Number(b.size_bytes || 0);
+      return diff !== 0 ? diff : sortTitleKey(a).localeCompare(sortTitleKey(b));
+    }
+    if (sortMode === "expiry_asc") {
+      const [rankA, keyA] = rotationExpiryRank(a);
+      const [rankB, keyB] = rotationExpiryRank(b);
+      if (rankA !== rankB) return rankA - rankB;
+      if (keyA !== keyB) return keyA - keyB;
+    }
+    return sortTitleKey(a).localeCompare(sortTitleKey(b));
+  });
+}
+
+export function createCardCheckbox(key, card, labelText) {
+  const wrap = document.createElement("label");
+  wrap.className = "card-select-wrap";
+  wrap.title = `Select ${labelText}`;
+
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.className = "card-select-checkbox";
+  cb.dataset.selectKey = key;
+  cb.setAttribute("aria-label", `Select ${labelText}`);
+  cb.checked = state.selectedKeys.has(key);
+  card.classList.toggle("selected", cb.checked);
+
+  cb.addEventListener("change", () => {
+    if (cb.checked) {
+      state.selectedKeys.add(key);
+    } else {
+      state.selectedKeys.delete(key);
+    }
+    card.classList.toggle("selected", cb.checked);
+    ui.updateBulkBar();
+  });
+
+  wrap.appendChild(cb);
+  return wrap;
+}
+
+let scrollNavRaf = 0;
+
+export function updateScrollNav() {
+  scrollNavRaf = 0;
+  const nav = $("#scroll-nav");
+  const topBtn = $("#scroll-top-btn");
+  const bottomBtn = $("#scroll-bottom-btn");
+  if (!nav) return;
+
+  const doc = document.documentElement;
+  const scrollHeight = doc.scrollHeight;
+  const innerHeight = window.innerHeight;
+  const scrollable = scrollHeight > innerHeight + 80;
+  nav.classList.toggle("is-hidden", !scrollable);
+  if (!scrollable) return;
+
+  const scrollY = window.scrollY || doc.scrollTop || 0;
+  if (topBtn) topBtn.disabled = scrollY <= 40;
+  if (bottomBtn) bottomBtn.disabled = scrollY + innerHeight >= scrollHeight - 40;
+}
+
+export function scheduleScrollNavUpdate() {
+  if (scrollNavRaf) return;
+  scrollNavRaf = window.requestAnimationFrame(updateScrollNav);
+}

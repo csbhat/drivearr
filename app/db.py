@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 from .config import migrate_legacy_db_if_needed
+
+_T = TypeVar("_T")
 
 
 def utc_now_iso() -> str:
@@ -180,6 +183,10 @@ class Database:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    async def arun(self, fn: Callable[..., _T], *args: Any, **kwargs: Any) -> _T:
+        """Execute a synchronous database call off the asyncio event loop."""
+        return await asyncio.to_thread(fn, *args, **kwargs)
 
     def get_setting_raw(self, key: str) -> str | None:
         with self._lock:
