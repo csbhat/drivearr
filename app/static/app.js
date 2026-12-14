@@ -294,10 +294,7 @@ function initEvents() {
     const btn = e.target.closest("[data-action]");
     if (!btn) return;
     state.exportPostAction = btn.dataset.action;
-    document.querySelectorAll("#export-post-options .preset-btn").forEach((b) =>
-      b.classList.toggle("active", b === btn)
-    );
-    $("#export-ttl-section").classList.toggle("hidden", state.exportPostAction !== "keep_rotation");
+    updateExportModalModeUI();
   });
 
   $("#export-ttl-presets").addEventListener("click", (e) => {

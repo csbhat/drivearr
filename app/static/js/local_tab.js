@@ -538,11 +538,15 @@ export function renderLocalLibrary() {
         );
       }
     } else if (isRetryableExport) {
+      const isBackedUp =
+        item.drive_status === "on_drive_exact" ||
+        item.drive_status === "on_drive_similar" ||
+        (Array.isArray(item.drive_matches) && item.drive_matches.length > 0);
       actions.appendChild(
         makeButton("Retry", "btn-primary btn-sm", () => retryJob("export", exp.id))
       );
       actions.appendChild(
-        makeButton("Export", "btn-secondary btn-sm", () => ui.openExportModal(item))
+        makeButton(isBackedUp ? "Manage" : "Export", "btn-secondary btn-sm", () => ui.openExportModal(item))
       );
       const overflowEntries = [];
       if (watchUrl) {
@@ -552,6 +556,13 @@ export function renderLocalLibrary() {
           title: "Watch in Jellyfin",
         });
       }
+      if (isBackedUp) {
+        overflowEntries.push({
+          label: `Re-upload to ${remoteProviderName()}`,
+          title: `Upload local copy to replace existing ${remoteProviderName()} folder`,
+          onClick: () => ui.openExportModal(item, { initialMode: "replace" }),
+        });
+      }
       overflowEntries.push({
         label: "Refresh Metadata",
         title: `Refresh TMDB metadata & poster for "${item.folder_name}"`,
@@ -559,24 +570,51 @@ export function renderLocalLibrary() {
       });
       actions.appendChild(createOverflowMenu(overflowEntries, item.display_title));
     } else {
+      const isBackedUp =
+        item.drive_status === "on_drive_exact" ||
+        item.drive_status === "on_drive_similar" ||
+        (Array.isArray(item.drive_matches) && item.drive_matches.length > 0);
       if (watchUrl) {
         actions.appendChild(makeLinkButton("Watch", "btn-watch btn-sm", watchUrl, "Watch in Jellyfin"));
       }
-      actions.appendChild(
-        makeButton("Export", "btn-primary btn-sm", () => ui.openExportModal(item))
-      );
-      actions.appendChild(
-        createOverflowMenu(
-          [
-            {
-              label: "Refresh Metadata",
-              title: `Refresh TMDB metadata & poster for "${item.folder_name}"`,
-              onClick: () => ui.refreshItemMetadata(item, null),
-            },
-          ],
-          item.display_title
-        )
-      );
+      if (isBackedUp) {
+        const manageBtn = makeButton("Manage", "btn-secondary btn-sm", () => ui.openExportModal(item));
+        manageBtn.title = `Link existing ${remoteProviderName()} copy or manage local files`;
+        actions.appendChild(manageBtn);
+        actions.appendChild(
+          createOverflowMenu(
+            [
+              {
+                label: `Re-upload to ${remoteProviderName()}`,
+                title: `Upload local copy to replace existing ${remoteProviderName()} folder`,
+                onClick: () => ui.openExportModal(item, { initialMode: "replace" }),
+              },
+              {
+                label: "Refresh Metadata",
+                title: `Refresh TMDB metadata & poster for "${item.folder_name}"`,
+                onClick: () => ui.refreshItemMetadata(item, null),
+              },
+            ],
+            item.display_title
+          )
+        );
+      } else {
+        actions.appendChild(
+          makeButton("Export", "btn-primary btn-sm", () => ui.openExportModal(item))
+        );
+        actions.appendChild(
+          createOverflowMenu(
+            [
+              {
+                label: "Refresh Metadata",
+                title: `Refresh TMDB metadata & poster for "${item.folder_name}"`,
+                onClick: () => ui.refreshItemMetadata(item, null),
+              },
+            ],
+            item.display_title
+          )
+        );
+      }
     }
 
     card.appendChild(createCardCheckbox(itemKeyForTab("local", item), card, item.display_title));

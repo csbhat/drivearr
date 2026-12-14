@@ -338,10 +338,7 @@ export function openBulkExportModal(selected) {
   state.exportPostAction = "keep_local";
   state.exportTtlMode = "30";
 
-  const providerFull = remoteProviderName();
   const providerShort = remoteProviderShortName();
-  const exportTitle = $("#export-modal-title");
-  if (exportTitle) exportTitle.textContent = `Export to ${providerFull}`;
   const totalBytes = eligible.reduce((sum, it) => sum + Number(it.size_bytes || 0), 0);
   $("#export-subject").textContent = `Export ${eligible.length} Selected Item${eligible.length === 1 ? "" : "s"}`;
   $("#export-subpath").textContent = `Total size: ${formatBytes(totalBytes)} (${eligible.map((it) => it.folder_name).slice(0, 3).join(", ")}${eligible.length > 3 ? ` +${eligible.length - 3} more` : ""})`;
@@ -357,19 +354,15 @@ export function openBulkExportModal(selected) {
   const matchesBox = $("#export-matches-box");
   if (matchesBox) matchesBox.classList.add("hidden");
   state.exportReplaceMode = "separate";
-  updateExportModalModeUI();
 
-  document.querySelectorAll("#export-post-options .preset-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.action === "keep_local");
-  });
   document.querySelectorAll("#export-ttl-presets .preset-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.mode === "30");
   });
   const defaultDate = new Date(Date.now() + 30 * 86400 * 1000).toISOString().slice(0, 10);
   $("#export-custom-date-input").value = defaultDate;
   $("#export-custom-date-input").min = new Date().toISOString().slice(0, 10);
-  $("#export-ttl-section").classList.add("hidden");
   $("#export-custom-date-row").classList.add("hidden");
+  updateExportModalModeUI();
   $("#export-modal").classList.remove("hidden");
 }
 
@@ -403,6 +396,58 @@ export function resolveMatchedRemotePath(item, folderName) {
   return idx >= 0 ? `${base.slice(0, idx + 1)}${folderName}` : base;
 }
 
+export function renderExportComparison(item) {
+  const grid = $("#export-compare-grid");
+  if (!grid) return;
+  const matches = Array.isArray(item?.drive_matches) ? item.drive_matches : [];
+  if (!matches.length) {
+    grid.replaceChildren();
+    grid.classList.add("hidden");
+    return;
+  }
+
+  const selectedFolder = getSelectedExportMatchFolder(item);
+  const remoteMatch = matches.find((m) => m.folder_name === selectedFolder) || matches[0];
+  const providerShort = remoteProviderShortName();
+
+  const buildCol = (heading, folderName, metaBits) => {
+    const col = document.createElement("div");
+    col.className = "export-compare-col";
+
+    const label = document.createElement("div");
+    label.className = "export-compare-label";
+    label.textContent = heading;
+
+    const folder = document.createElement("div");
+    folder.className = "export-compare-folder";
+    folder.textContent = folderName;
+    folder.title = folderName;
+
+    const meta = document.createElement("div");
+    meta.className = "export-compare-meta";
+    meta.textContent = metaBits.filter(Boolean).join(" · ");
+
+    col.appendChild(label);
+    col.appendChild(folder);
+    col.appendChild(meta);
+    return col;
+  };
+
+  const localBits = [formatBytes(item.size_bytes || 0)];
+  if (item.video_count) localBits.push(`${item.video_count} video${item.video_count === 1 ? "" : "s"}`);
+  if (item.quality_tag) localBits.push(item.quality_tag);
+
+  const remoteBits = [formatBytes(remoteMatch.size_bytes || 0)];
+  remoteBits.push(`${remoteMatch.file_count || 0} file${remoteMatch.file_count === 1 ? "" : "s"}`);
+  if (remoteMatch.quality_tag) remoteBits.push(remoteMatch.quality_tag);
+
+  grid.replaceChildren(
+    buildCol("Local", item.folder_name, localBits),
+    buildCol(`Remote (${providerShort})`, remoteMatch.folder_name, remoteBits)
+  );
+  grid.classList.remove("hidden");
+}
+
 export function updateExportModalModeUI() {
   const item = state.exportTarget;
   const isSingle = Boolean(item && !item.bulk);
@@ -416,62 +461,94 @@ export function updateExportModalModeUI() {
   }
 
   if (isSingle) {
+    renderExportComparison(item);
     if (isLink) {
       const targetFolder = getSelectedExportMatchFolder(item) || item.folder_name;
       const targetRemote = resolveMatchedRemotePath(item, targetFolder);
-      $("#export-subpath").textContent = `${item.local_path} (${formatBytes(item.size_bytes)}) ↔ ${targetRemote} (skip upload)`;
+      $("#export-subpath").textContent = `${item.local_path} ↔ ${targetRemote}`;
     } else {
-      $("#export-subpath").textContent = `${item.local_path} (${formatBytes(item.size_bytes)}) → ${item.target_remote_path}`;
+      $("#export-subpath").textContent = `${item.local_path} → ${item.target_remote_path}`;
     }
   }
 
   const providerFull = remoteProviderName();
+  const modalTitle = $("#export-modal-title");
+  if (modalTitle) {
+    modalTitle.textContent = isLink ? "Manage Backed Up Copy" : `Export to ${providerFull}`;
+  }
+
+  const keepLocalBtn = $("#export-opt-keep-local");
+  if (keepLocalBtn) {
+    keepLocalBtn.classList.toggle("hidden", isLink);
+  }
+  if (isLink && state.exportPostAction === "keep_local") {
+    state.exportPostAction = "keep_rotation";
+  }
+
+  document.querySelectorAll("#export-post-options .preset-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.action === state.exportPostAction);
+  });
+  $("#export-ttl-section").classList.toggle("hidden", state.exportPostAction !== "keep_rotation");
+
   const postLabel = $("#export-post-action-label");
   if (postLabel) {
-    postLabel.textContent = isLink ? `After linking existing ${providerFull} copy:` : "After verified upload:";
+    postLabel.textContent = isLink ? "Local copy action:" : "After verified upload:";
   }
   const keepLocalDesc = $("#export-desc-keep-local");
   if (keepLocalDesc) {
-    keepLocalDesc.textContent = isLink
-      ? `Link existing ${providerFull} backup and keep local files untouched`
-      : `Back up to ${providerFull} and keep local files untouched`;
+    keepLocalDesc.textContent = `Back up to ${providerFull} and keep local files untouched`;
   }
   const keepRotDesc = $("#export-desc-keep-rotation");
   if (keepRotDesc) {
     keepRotDesc.textContent = isLink
-      ? `Link existing ${providerFull} copy and auto-expire local copy after TTL`
+      ? `Link to existing ${providerFull} copy and auto-expire local files after TTL`
       : `Back up to ${providerFull} and auto-expire local copy after TTL`;
+  }
+  const delTitle = $("#export-title-delete-local");
+  if (delTitle) {
+    delTitle.textContent = isLink ? "Remove Local Copy Now" : "Delete Local After Verified Upload";
   }
   const delDesc = $("#export-desc-delete-local");
   if (delDesc) {
     delDesc.textContent = isLink
-      ? `Verify existing ${providerFull} copy via lsjson, then remove local copy`
+      ? `Verify every file size on ${providerFull} via lsjson, then delete local copy to free disk space`
       : `Verify every file size on ${providerFull} via lsjson, then remove local copy`;
   }
 
   const confirmBtn = $("#export-confirm-btn");
   if (confirmBtn) {
-    confirmBtn.textContent = isLink ? "Link Existing" : "Start Export";
+    if (isLink) {
+      if (state.exportPostAction === "delete_local") {
+        confirmBtn.textContent = "Verify & Remove Local";
+        confirmBtn.className = "btn btn-danger";
+      } else {
+        confirmBtn.textContent = "Add to Rotation";
+        confirmBtn.className = "btn btn-primary";
+      }
+    } else if (mode === "replace") {
+      confirmBtn.textContent = "Replace & Upload";
+      confirmBtn.className = "btn btn-primary";
+    } else {
+      confirmBtn.textContent = "Start Export";
+      confirmBtn.className = "btn btn-primary";
+    }
   }
 }
 
-export function openExportModal(item) {
+export function openExportModal(item, options = {}) {
   state.exportTarget = item;
-  state.exportPostAction = "keep_local";
   state.exportTtlMode = "30";
 
   const providerFull = remoteProviderName();
-  const exportTitle = $("#export-modal-title");
-  if (exportTitle) exportTitle.textContent = `Export to ${providerFull}`;
   const matchesTitle = $("#export-matches-title");
-  if (matchesTitle) matchesTitle.textContent = `Existing ${providerFull} matches found:`;
+  if (matchesTitle) matchesTitle.textContent = `Existing ${providerFull} matches (${(item.drive_matches || []).length}):`;
   const replaceLabel = $("#export-mode-replace-label");
   if (replaceLabel) replaceLabel.textContent = `Replace existing ${providerFull} folder`;
   const linkLabel = $("#export-mode-link-label");
   if (linkLabel) linkLabel.textContent = `Link existing ${providerFull} copy (skip upload)`;
 
   $("#export-subject").textContent = item.display_title;
-  $("#export-subpath").textContent = `${item.local_path} (${formatBytes(item.size_bytes)}) → ${item.target_remote_path}`;
+  $("#export-subpath").textContent = `${item.local_path} → ${item.target_remote_path}`;
 
   const matches = Array.isArray(item.drive_matches) ? item.drive_matches : [];
   const matchesBox = $("#export-matches-box");
@@ -498,18 +575,26 @@ export function openExportModal(item) {
     }
 
     $("#export-mode-separate-label").textContent = `Upload as separate folder (${item.folder_name})`;
-    const defaultSeparate = shouldDefaultSeparateExport(item, matches[0]);
-    state.exportReplaceMode = defaultSeparate ? "separate" : "replace";
+    const initialMode =
+      options && ["link", "replace", "separate"].includes(options.initialMode)
+        ? options.initialMode
+        : "link";
+    state.exportReplaceMode = initialMode;
+    state.exportPostAction = initialMode === "link" ? "keep_rotation" : "keep_local";
+
     sepRadio.checked = state.exportReplaceMode === "separate";
     repRadio.checked = state.exportReplaceMode === "replace";
     if (linkRadio) linkRadio.checked = state.exportReplaceMode === "link";
-    replaceSelect.classList.toggle("hidden", matches.length <= 1);
+    const multiMatch = matches.length > 1;
+    if (matchesTitle) matchesTitle.classList.toggle("hidden", !multiMatch);
+    matchesList.classList.toggle("hidden", !multiMatch);
+    replaceSelect.classList.toggle("hidden", !multiMatch);
     matchesBox.classList.remove("hidden");
   } else if (matchesBox) {
     state.exportReplaceMode = "separate";
+    state.exportPostAction = "keep_local";
     matchesBox.classList.add("hidden");
   }
-  updateExportModalModeUI();
 
   const warn = $("#export-drive-warning");
   const notes = [];
@@ -530,17 +615,14 @@ export function openExportModal(item) {
     warn.classList.add("hidden");
   }
 
-  document.querySelectorAll("#export-post-options .preset-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.action === "keep_local");
-  });
   document.querySelectorAll("#export-ttl-presets .preset-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.mode === "30");
   });
   const defaultDate = new Date(Date.now() + 30 * 86400 * 1000).toISOString().slice(0, 10);
   $("#export-custom-date-input").value = defaultDate;
   $("#export-custom-date-input").min = new Date().toISOString().slice(0, 10);
-  $("#export-ttl-section").classList.add("hidden");
   $("#export-custom-date-row").classList.add("hidden");
+  updateExportModalModeUI();
   $("#export-modal").classList.remove("hidden");
 }
 

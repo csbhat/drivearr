@@ -336,20 +336,21 @@
         <p class="modal-subpath" id="export-subpath"></p>
         <p class="safety-note hidden" id="export-drive-warning"></p>
         <div class="export-matches-box hidden" id="export-matches-box">
-          <div class="export-matches-title" id="export-matches-title">Existing Cloud matches found:</div>
-          <ul class="export-matches-list" id="export-matches-list"></ul>
+          <div class="export-compare-grid" id="export-compare-grid"></div>
+          <div class="export-matches-title hidden" id="export-matches-title">Existing Cloud matches found:</div>
+          <ul class="export-matches-list hidden" id="export-matches-list"></ul>
           <div class="export-conflict-radios" id="export-conflict-radios">
             <label class="conflict-radio-label">
-              <input type="radio" name="export-conflict-mode" id="export-mode-separate" value="separate" />
-              <span id="export-mode-separate-label">Upload as separate folder</span>
+              <input type="radio" name="export-conflict-mode" id="export-mode-link" value="link" />
+              <span id="export-mode-link-label">Link existing Cloud copy (skip upload)</span>
             </label>
             <label class="conflict-radio-label">
               <input type="radio" name="export-conflict-mode" id="export-mode-replace" value="replace" />
               <span id="export-mode-replace-label">Replace existing Cloud folder</span>
             </label>
             <label class="conflict-radio-label">
-              <input type="radio" name="export-conflict-mode" id="export-mode-link" value="link" />
-              <span id="export-mode-link-label">Link existing Cloud copy (skip upload)</span>
+              <input type="radio" name="export-conflict-mode" id="export-mode-separate" value="separate" />
+              <span id="export-mode-separate-label">Upload as separate folder</span>
             </label>
             <select id="export-replace-select" class="sort-select export-replace-select hidden" aria-label="Select existing remote folder"></select>
           </div>
@@ -357,16 +358,16 @@
 
         <label class="field-label" id="export-post-action-label">After verified upload:</label>
         <div class="export-options" id="export-post-options">
-          <button class="preset-btn active" data-action="keep_local" type="button">
+          <button class="preset-btn active" id="export-opt-keep-local" data-action="keep_local" type="button">
             Keep Local
             <span class="preset-desc" id="export-desc-keep-local">Back up to remote and keep local files untouched</span>
           </button>
-          <button class="preset-btn" data-action="keep_rotation" type="button">
+          <button class="preset-btn" id="export-opt-keep-rotation" data-action="keep_rotation" type="button">
             Keep in Rotation with TTL
             <span class="preset-desc" id="export-desc-keep-rotation">Back up to remote and auto-expire local copy after TTL</span>
           </button>
-          <button class="preset-btn" data-action="delete_local" type="button">
-            Delete Local After Verified Upload
+          <button class="preset-btn" id="export-opt-delete-local" data-action="delete_local" type="button">
+            <span class="preset-title" id="export-title-delete-local">Delete Local After Verified Upload</span>
             <span class="preset-desc" id="export-desc-delete-local">Verify every file size on remote via lsjson, then remove local copy</span>
           </button>
         </div>
