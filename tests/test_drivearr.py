@@ -499,7 +499,7 @@ def test_export_conflict_mode_link(tmp_path: Path, monkeypatch) -> None:
             assert rot_row["expires_at"] is not None
             assert upload_calls == []
 
-            # 3. delete_local refuses when Drive lsjson file/size verification fails
+            # 3. delete_local returns 409 remote_video_mismatch when Drive lsjson file/size verification fails
             res_refuse = client.post(
                 "/api/export",
                 json={
@@ -510,8 +510,10 @@ def test_export_conflict_mode_link(tmp_path: Path, monkeypatch) -> None:
                     "target_drive_folder": "Arrival (2016) [1080p]",
                 },
             )
-            assert res_refuse.status_code == 400
-            assert "verification failed" in res_refuse.json()["detail"].lower()
+            assert res_refuse.status_code == 409
+            refuse_body = res_refuse.json()
+            assert refuse_body["code"] == "remote_video_mismatch"
+            assert "verification failed" in refuse_body["detail"].lower()
             assert (movie_a / "Arrival (2016).mkv").is_file()
             assert upload_calls == []
 
@@ -1977,6 +1979,232 @@ def test_settings_neutral_defaults_and_precedence(tmp_path: Path, monkeypatch) -
     finally:
         s.bind_db(None)
         db.close()
+
+
+def test_verify_renamed_video_md5_and_duplicate_matching(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    import hashlib
+    import json
+
+    local_dir = tmp_path / "Movie (2024)"
+    local_dir.mkdir(parents=True)
+    payload = b"identical-video-bytes-1234567890"
+    local_file = local_dir / "Movie.2024.1080p.WEB-DL.mp4"
+    local_file.write_bytes(payload)
+    expected_md5 = hashlib.md5(payload).hexdigest().lower()
+
+    rclone = RcloneClient()
+    captured_lsjson_args: list[tuple[str, ...]] = []
+    remote_entries: list[dict[str, object]] = [
+        {
+            "Path": "Movie (2024).mp4",
+            "Name": "Movie (2024).mp4",
+            "Size": len(payload),
+            "Hashes": {"MD5": expected_md5},
+            "IsDir": False,
+        }
+    ]
+
+    async def fake_run(cmd: str, *args: str, **kwargs):
+        assert cmd == "lsjson"
+        captured_lsjson_args.append(args)
+        return 0, json.dumps(remote_entries), ""
+
+    monkeypatch.setattr(rclone, "_run", fake_run)
+
+    # 1. Renamed .mp4 with identical byte size + MD5 passes automatically and uses --hash
+    ok, msg = asyncio.run(rclone.verify_local_backed_up_on_remote(local_dir, "remote_a:Media/Movies/Movie (2024)"))
+    assert ok is True, msg
+    assert "--hash" in captured_lsjson_args[-1]
+
+    # 2. Renamed .mp4 with identical byte size but DIFFERENT MD5 fails exact verification
+    remote_entries[0] = {
+        "Path": "Movie (2024).mp4",
+        "Name": "Movie (2024).mp4",
+        "Size": len(payload),
+        "Hashes": {"MD5": "0" * 32},
+        "IsDir": False,
+    }
+    ok_bad_md5, msg_bad_md5 = asyncio.run(
+        rclone.verify_local_backed_up_on_remote(local_dir, "remote_a:Media/Movies/Movie (2024)")
+    )
+    assert ok_bad_md5 is False
+    assert "Movie.2024.1080p.WEB-DL.mp4" in msg_bad_md5
+
+    # 3. Hashless backend (e.g. SFTP/S3 multipart) matches 1-to-1 by size+ext without reusing one remote file twice
+    local_dup = local_dir / "Movie.2024.copy.mp4"
+    local_dup.write_bytes(payload)
+    remote_entries[:] = [
+        {
+            "Path": "Movie (2024).mp4",
+            "Name": "Movie (2024).mp4",
+            "Size": len(payload),
+            "IsDir": False,
+        }
+    ]
+    ok_dup, _ = asyncio.run(
+        rclone.verify_local_backed_up_on_remote(local_dir, "remote_a:Media/Movies/Movie (2024)")
+    )
+    assert ok_dup is False
+
+    # Adding a second remote file of matching size+ext satisfies 1-to-1 matching
+    remote_entries.append(
+        {
+            "Path": "Movie (2024) copy.mp4",
+            "Name": "Movie (2024) copy.mp4",
+            "Size": len(payload),
+            "IsDir": False,
+        }
+    )
+    ok_two, _ = asyncio.run(
+        rclone.verify_local_backed_up_on_remote(local_dir, "remote_a:Media/Movies/Movie (2024)")
+    )
+    assert ok_two is True
+
+
+def test_link_delete_remote_video_mismatch_confirmation_and_zero_video_guard(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    import app.main as main_mod
+
+    cfg_dir = tmp_path / "config"
+    media_dir = tmp_path / "media"
+    movie_diff = media_dir / "movies" / "Heat (1995)"
+    movie_empty = media_dir / "movies" / "NoRemoteVideo (2020)"
+    movie_diff.mkdir(parents=True)
+    movie_empty.mkdir(parents=True)
+    (media_dir / "tv").mkdir(parents=True)
+    cfg_dir.mkdir(parents=True)
+
+    local_bytes = b"heat-local-1080p-bytes"
+    remote_bytes = b"heat-remote-4k-larger-encode-bytes"
+    (movie_diff / "Heat.1995.1080p.mkv").write_bytes(local_bytes)
+    (movie_empty / "NoRemoteVideo.mkv").write_bytes(local_bytes)
+
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+    monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
+    monkeypatch.setenv("RCLONE_REMOTE", "remote_a:Media")
+    monkeypatch.setenv("ADMIN_PASSWORD", "")
+
+    main_mod.settings.reload_env()
+    test_db = Database(cfg_dir / "drivearr.db")
+    monkeypatch.setattr(main_mod, "scheduler", AsyncIOScheduler(timezone="UTC"))
+    main_mod.settings.bind_db(test_db)
+    main_mod.db = test_db
+    main_mod.jellyfin_client.db = test_db
+    main_mod.rclone_client.db = test_db
+    main_mod.poster_service.db = test_db
+    main_mod.rotator.db = test_db
+
+    async def fake_run(cmd: str, *args: str, **kwargs):
+        if cmd == "lsjson":
+            target = args[-1]
+            if target == "remote_a:Media/Movies/Heat (1995) [4K]":
+                return (
+                    0,
+                    json.dumps(
+                        [
+                            {
+                                "Path": "Heat.1995.2160p.mkv",
+                                "Name": "Heat.1995.2160p.mkv",
+                                "Size": len(remote_bytes),
+                                "IsDir": False,
+                            }
+                        ]
+                    ),
+                    "",
+                )
+            if target == "remote_a:Media/Movies/NoRemoteVideo (2020)":
+                return (
+                    0,
+                    json.dumps(
+                        [
+                            {
+                                "Path": "poster.jpg",
+                                "Name": "poster.jpg",
+                                "Size": 1234,
+                                "IsDir": False,
+                            }
+                        ]
+                    ),
+                    "",
+                )
+        return 0, "", ""
+
+    async def fake_jf_refresh(*args, **kwargs):
+        return None
+
+    async def fake_jf_sync(*args, **kwargs):
+        return {"synced": False}
+
+    monkeypatch.setattr(main_mod.rclone_client, "_run", fake_run)
+    monkeypatch.setattr(main_mod.jellyfin_client, "refresh_library", fake_jf_refresh)
+    monkeypatch.setattr(main_mod.rotator, "sync_leaving_soon", fake_jf_sync)
+
+    try:
+        with TestClient(main_mod.app) as client:
+            # 1. Different-size remote video returns 409 remote_video_mismatch with video details
+            res_409 = client.post(
+                "/api/exports",
+                json={
+                    "local_folder_name": "Heat (1995)",
+                    "media_type": "movie",
+                    "post_action": "delete_local",
+                    "conflict_mode": "link",
+                    "target_drive_folder": "Heat (1995) [4K]",
+                    "allow_remote_video_mismatch": False,
+                },
+            )
+            assert res_409.status_code == 409
+            body = res_409.json()
+            assert body["code"] == "remote_video_mismatch"
+            assert body["local_videos"] == [{"name": "Heat.1995.1080p.mkv", "size_bytes": len(local_bytes)}]
+            assert body["remote_videos"] == [{"name": "Heat.1995.2160p.mkv", "size_bytes": len(remote_bytes)}]
+            assert (movie_diff / "Heat.1995.1080p.mkv").is_file()
+
+            # 2. Retrying with allow_remote_video_mismatch=True deletes local and logs to activity_log
+            res_ok = client.post(
+                "/api/exports",
+                json={
+                    "local_folder_name": "Heat (1995)",
+                    "media_type": "movie",
+                    "post_action": "delete_local",
+                    "conflict_mode": "link",
+                    "target_drive_folder": "Heat (1995) [4K]",
+                    "allow_remote_video_mismatch": True,
+                },
+            )
+            assert res_ok.status_code == 200
+            item = res_ok.json()["item"]
+            assert item["status"] == "completed"
+            assert item["verified_remote"] == 0
+            assert not movie_diff.exists()
+            acts = test_db.list_activity(limit=5, event_type="export")
+            assert any("Heat" in a["title"] and "Deleted locally" in a["details"] for a in acts)
+
+            # 3. Hard-fail (400) when remote folder has zero non-empty video files, even if allow_remote_video_mismatch=True
+            res_zero = client.post(
+                "/api/exports",
+                json={
+                    "local_folder_name": "NoRemoteVideo (2020)",
+                    "media_type": "movie",
+                    "post_action": "delete_local",
+                    "conflict_mode": "link",
+                    "target_drive_folder": "NoRemoteVideo (2020)",
+                    "allow_remote_video_mismatch": True,
+                },
+            )
+            assert res_zero.status_code == 400
+            assert "no non-empty video files" in res_zero.json()["detail"].lower()
+            assert (movie_empty / "NoRemoteVideo.mkv").is_file()
+    finally:
+        main_mod.settings.bind_db(None)
+        test_db.close()
+
 
 
 

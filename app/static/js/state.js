@@ -71,6 +71,7 @@ export const state = {
   exportPostAction: "keep_local",
   exportTtlMode: "30",
   exportReplaceMode: "replace",
+  exportAllowMismatch: false,
   removeTargetId: null,
   removeMode: "remove",
   pollTimer: null,

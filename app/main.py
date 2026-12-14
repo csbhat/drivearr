@@ -29,6 +29,7 @@ from .notifier import is_notification_configured, send_notification
 from .poster_service import PosterService, is_valid_cache_key, validate_artwork_rel
 from .rclone_client import RcloneClient
 from .rotator_service import RotatorService
+from .services.export_service import RemoteVideoMismatchError
 from .services.stream_service import (
     StreamTokenExpiredError,
     StreamTokenInvalidError,
@@ -358,6 +359,7 @@ class ExportRequest(BaseModel):
     conflict_mode: Literal["separate", "replace", "link"] = "separate"
     target_drive_folder: str | None = None
     replace_remote_folder: str | None = None
+    allow_remote_video_mismatch: bool = False
 
 
 class RenameCatalogRequest(BaseModel):
@@ -526,7 +528,7 @@ async def list_exports() -> dict:
 
 @app.post("/api/exports")
 @app.post("/api/export")
-async def start_export(payload: ExportRequest) -> dict:
+async def start_export(payload: ExportRequest) -> Response:
     try:
         item = await rotator.start_export(
             local_folder_name=payload.local_folder_name,
@@ -538,8 +540,19 @@ async def start_export(payload: ExportRequest) -> dict:
             conflict_mode=payload.conflict_mode,
             target_drive_folder=payload.target_drive_folder,
             replace_remote_folder=payload.replace_remote_folder,
+            allow_remote_video_mismatch=payload.allow_remote_video_mismatch,
         )
-        return {"item": item}
+        return JSONResponse({"item": item})
+    except RemoteVideoMismatchError as exc:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "code": "remote_video_mismatch",
+                "detail": exc.detail,
+                "local_videos": exc.local_videos,
+                "remote_videos": exc.remote_videos,
+            },
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

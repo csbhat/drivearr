@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import configparser
+import hashlib
 import inspect
 import json
 import os
@@ -136,6 +137,18 @@ def compute_dir_size(path: Path) -> int:
             except OSError:
                 pass
     return total
+
+
+def compute_file_md5(path: Path) -> str:
+    """Compute hex MD5 digest of a local file using 1 MiB streaming chunks."""
+    digest = hashlib.md5()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest().lower()
 
 
 def inspect_local_folder(path: Path) -> dict[str, Any]:
@@ -604,9 +617,21 @@ class RcloneClient:
             remaining = [entry for entry in items if entry.get("folder_name") != folder_name]
             self._catalog_cache[media_type] = (time.monotonic(), remaining)
 
-    async def list_remote_files(self, remote_path: str, *, include_zero_size: bool = False) -> list[dict[str, Any]]:
+    async def list_remote_files(
+        self,
+        remote_path: str,
+        *,
+        include_zero_size: bool = False,
+        include_hash: bool = False,
+    ) -> list[dict[str, Any]]:
         """List all non-hidden files recursively inside a remote Drive folder."""
-        rc, stdout, stderr = await self._run("lsjson", "--files-only", "--recursive", remote_path)
+        args = ["lsjson", "--files-only", "--recursive"]
+        if include_hash:
+            args.append("--hash")
+        args.append(remote_path)
+        rc, stdout, stderr = await self._run(*args)
+        if rc != 0 and include_hash and "hash" in (stderr or "").lower():
+            rc, stdout, stderr = await self._run("lsjson", "--files-only", "--recursive", remote_path)
         if rc != 0:
             raise RuntimeError(f"rclone lsjson verification failed for {remote_path}: {stderr.strip()}")
         raw_files = json.loads(stdout or "[]")
@@ -658,26 +683,13 @@ class RcloneClient:
 
         return True, f"Verified all {len(local_files)} file(s) on remote with matching sizes"
 
-    async def verify_local_backed_up_on_remote(self, local_path: Path, remote_path: str) -> tuple[bool, str]:
-        """Safety check: confirm every local video file (or file) exists on remote via rclone lsjson."""
-        remote_files = await self.list_remote_files(remote_path)
-        if not remote_files:
-            return False, f"No non-empty files found on remote '{remote_path}'"
-
-        remote_by_rel: dict[str, int] = {
-            str(f.get("Path", "")).replace("\\", "/"): int(f.get("Size", 0))
-            for f in remote_files
-        }
-        remote_by_name: dict[str, set[int]] = {}
-        for f in remote_files:
-            fname = str(f.get("Name", ""))
-            remote_by_name.setdefault(fname, set()).add(int(f.get("Size", 0)))
-
-        local_media_files: list[tuple[str, str, int]] = []
-        local_any_files: list[tuple[str, str, int]] = []
+    @staticmethod
+    def _collect_local_files(local_path: Path) -> tuple[list[tuple[str, str, int, str, Path]], list[tuple[str, str, int, str, Path]]]:
+        local_media_files: list[tuple[str, str, int, str, Path]] = []
+        local_any_files: list[tuple[str, str, int, str, Path]] = []
         for root, _, files in os.walk(local_path):
             for fname in files:
-                if fname.lower() in IGNORED_REMOTE_FILES or fname.startswith("._"):
+                if is_ignored_filename(fname):
                     continue
                 fpath = Path(root) / fname
                 try:
@@ -687,23 +699,117 @@ class RcloneClient:
                 if size <= 0:
                     continue
                 rel = fpath.relative_to(local_path).as_posix()
-                entry = (rel, fname, size)
+                ext = fpath.suffix.lower()
+                entry = (rel, fname, size, ext, fpath)
                 local_any_files.append(entry)
-                if fpath.suffix.lower() in VIDEO_EXTENSIONS:
+                if ext in VIDEO_EXTENSIONS:
                     local_media_files.append(entry)
+        return local_media_files, local_any_files
 
+    @staticmethod
+    def _extract_remote_md5(entry: dict[str, Any]) -> str:
+        hashes = entry.get("Hashes")
+        if not isinstance(hashes, dict):
+            return ""
+        for key, val in hashes.items():
+            if str(key).strip().lower() == "md5" and isinstance(val, str) and val.strip():
+                return val.strip().lower()
+        return ""
+
+    async def collect_video_comparison(
+        self, local_path: Path, remote_path: str
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Collect non-empty local and remote video filenames/sizes for mismatch comparison."""
+        remote_files = await self.list_remote_files(remote_path)
+        local_media_files, _ = self._collect_local_files(local_path)
+        local_videos = sorted(
+            ({"name": rel, "size_bytes": size} for rel, _, size, _, _ in local_media_files),
+            key=lambda item: item["name"].lower(),
+        )
+        remote_videos: list[dict[str, Any]] = []
+        for entry in remote_files:
+            rel = str(entry.get("Path", "")).replace("\\", "/").lstrip("/")
+            fname = str(entry.get("Name", "")).strip() or Path(rel).name
+            size = int(entry.get("Size", 0))
+            if size > 0 and Path(fname).suffix.lower() in VIDEO_EXTENSIONS:
+                remote_videos.append({"name": rel or fname, "size_bytes": size})
+        remote_videos.sort(key=lambda item: item["name"].lower())
+        return local_videos, remote_videos
+
+    async def verify_local_backed_up_on_remote(self, local_path: Path, remote_path: str) -> tuple[bool, str]:
+        """Safety check: confirm every local video file (or file) exists on remote via rclone lsjson."""
+        remote_files = await self.list_remote_files(remote_path, include_hash=True)
+        if not remote_files:
+            return False, f"No non-empty files found on remote '{remote_path}'"
+
+        remote_entries: list[dict[str, Any]] = []
+        for idx, entry in enumerate(remote_files):
+            rel = str(entry.get("Path", "")).replace("\\", "/").lstrip("/")
+            fname = str(entry.get("Name", "")).strip() or Path(rel).name
+            size = int(entry.get("Size", 0))
+            remote_entries.append(
+                {
+                    "idx": idx,
+                    "rel": rel,
+                    "name": fname,
+                    "size": size,
+                    "ext": Path(fname).suffix.lower(),
+                    "md5": self._extract_remote_md5(entry),
+                }
+            )
+
+        local_media_files, local_any_files = self._collect_local_files(local_path)
         files_to_verify = local_media_files or local_any_files
         if not files_to_verify:
             # Local directory has no media/non-empty files; remote presence already confirmed above.
             return True, f"Verified {len(remote_files)} remote file(s)"
 
+        matched_remote_indices: set[int] = set()
+        unmatched_local: list[tuple[str, str, int, str, Path]] = []
+
+        # Pass 1: primary match on exact relative path + exact byte size (1-to-1).
+        for local_item in files_to_verify:
+            rel, fname, size, ext, fpath = local_item
+            match = next(
+                (
+                    r
+                    for r in remote_entries
+                    if r["idx"] not in matched_remote_indices and r["rel"] == rel and r["size"] == size
+                ),
+                None,
+            )
+            if match is not None:
+                matched_remote_indices.add(match["idx"])
+            else:
+                unmatched_local.append(local_item)
+
+        # Pass 2: renamed-file fallback on exact byte size + same extension (+ MD5 when available).
         missing: list[str] = []
-        for rel, fname, size in files_to_verify:
-            if remote_by_rel.get(rel) == size:
+        is_media_mode = bool(local_media_files)
+        for rel, fname, size, ext, fpath in unmatched_local:
+            candidates = [
+                r
+                for r in remote_entries
+                if r["idx"] not in matched_remote_indices
+                and r["size"] == size
+                and (r["ext"] == ext if is_media_mode else r["name"] == fname)
+            ]
+            if not candidates:
+                missing.append(rel)
                 continue
-            if size in remote_by_name.get(fname, set()):
-                continue
-            missing.append(rel)
+
+            if any(c["md5"] for c in candidates):
+                local_md5 = await asyncio.to_thread(compute_file_md5, fpath)
+                chosen = next((c for c in candidates if c["md5"] == local_md5), None)
+                if chosen is None:
+                    chosen = next((c for c in candidates if not c["md5"]), None)
+            else:
+                chosen = candidates[0]
+
+            if chosen is not None:
+                matched_remote_indices.add(chosen["idx"])
+            else:
+                missing.append(rel)
 
         if missing:
             preview = ", ".join(missing[:3])

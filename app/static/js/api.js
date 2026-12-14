@@ -9,7 +9,10 @@ export async function api(path, options = {}) {
   }
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    throw new Error(data.detail || `Request failed (${resp.status})`);
+    const err = new Error(data.detail || `Request failed (${resp.status})`);
+    err.status = resp.status;
+    err.data = data;
+    throw err;
   }
   return data;
 }

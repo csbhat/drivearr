@@ -448,7 +448,71 @@ export function renderExportComparison(item) {
   grid.classList.remove("hidden");
 }
 
+export function hideExportVideoMismatch() {
+  state.exportAllowMismatch = false;
+  const box = $("#export-mismatch-box");
+  const grid = $("#export-mismatch-grid");
+  if (box) box.classList.add("hidden");
+  if (grid) grid.replaceChildren();
+}
+
+export function showExportVideoMismatch(data) {
+  state.exportAllowMismatch = true;
+  const box = $("#export-mismatch-box");
+  const grid = $("#export-mismatch-grid");
+  if (!box || !grid) return;
+
+  const providerShort = remoteProviderShortName();
+  const buildVideoCol = (heading, videos) => {
+    const col = document.createElement("div");
+    col.className = "export-compare-col";
+
+    const label = document.createElement("div");
+    label.className = "export-compare-label";
+    label.textContent = heading;
+    col.appendChild(label);
+
+    const list = document.createElement("ul");
+    list.className = "export-mismatch-list";
+    const entries = Array.isArray(videos) ? videos : [];
+    if (!entries.length) {
+      const li = document.createElement("li");
+      li.textContent = "No video files";
+      list.appendChild(li);
+    } else {
+      for (const v of entries) {
+        const li = document.createElement("li");
+        const nameEl = document.createElement("span");
+        nameEl.className = "export-mismatch-name";
+        nameEl.textContent = v.name || "Unknown";
+        nameEl.title = v.name || "";
+        const sizeEl = document.createElement("span");
+        sizeEl.className = "export-mismatch-size";
+        sizeEl.textContent = formatBytes(v.size_bytes || 0);
+        li.appendChild(nameEl);
+        li.appendChild(sizeEl);
+        list.appendChild(li);
+      }
+    }
+    col.appendChild(list);
+    return col;
+  };
+
+  grid.replaceChildren(
+    buildVideoCol("Local Videos", data?.local_videos),
+    buildVideoCol(`Remote (${providerShort}) Videos`, data?.remote_videos)
+  );
+  box.classList.remove("hidden");
+
+  const confirmBtn = $("#export-confirm-btn");
+  if (confirmBtn) {
+    confirmBtn.textContent = "Keep Remote Copy & Delete Local";
+    confirmBtn.className = "btn btn-danger";
+  }
+}
+
 export function updateExportModalModeUI() {
+  hideExportVideoMismatch();
   const item = state.exportTarget;
   const isSingle = Boolean(item && !item.bulk);
   const matches = isSingle && Array.isArray(item.drive_matches) ? item.drive_matches : [];
@@ -627,6 +691,7 @@ export function openExportModal(item, options = {}) {
 }
 
 export function closeExportModal() {
+  hideExportVideoMismatch();
   $("#export-modal").classList.add("hidden");
   state.exportTarget = null;
 }
@@ -698,6 +763,9 @@ export async function confirmExportModal() {
           singlePayload.target_drive_folder = selectedMatch;
         } else if (state.exportReplaceMode === "link") {
           singlePayload.target_drive_folder = selectedMatch;
+          if (state.exportPostAction === "delete_local" && state.exportAllowMismatch) {
+            singlePayload.allow_remote_video_mismatch = true;
+          }
         }
       }
       const res = await api("/api/exports", {
@@ -730,7 +798,12 @@ export async function confirmExportModal() {
       }
     }
   } catch (err) {
-    toast(err.message, "error");
+    if (err && err.status === 409 && err.data && err.data.code === "remote_video_mismatch") {
+      showExportVideoMismatch(err.data);
+      toast("Remote video differs from local — confirm below to keep remote & delete local", "error");
+    } else {
+      toast(err.message, "error");
+    }
   } finally {
     btn.disabled = false;
   }

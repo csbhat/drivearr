@@ -303,6 +303,7 @@ class RotatorService:
         conflict_mode: str = "separate",
         target_drive_folder: str | None = None,
         replace_remote_folder: str | None = None,
+        allow_remote_video_mismatch: bool = False,
     ) -> dict[str, Any]:
         return await self.exports.start_export(
             local_folder_name=local_folder_name,
@@ -314,6 +315,7 @@ class RotatorService:
             conflict_mode=conflict_mode,
             target_drive_folder=target_drive_folder,
             replace_remote_folder=replace_remote_folder,
+            allow_remote_video_mismatch=allow_remote_video_mismatch,
         )
 
     # --- Expiry, Eviction & Leaving Soon ---

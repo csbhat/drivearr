@@ -29,6 +29,22 @@ if TYPE_CHECKING:
 logger = logging.getLogger("drivearr.service")
 
 
+class RemoteVideoMismatchError(ValueError):
+    """Raised when manual link+delete encounters differing remote video files and confirmation is required."""
+
+    def __init__(
+        self,
+        detail: str,
+        *,
+        local_videos: list[dict[str, Any]],
+        remote_videos: list[dict[str, Any]],
+    ) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.local_videos = local_videos
+        self.remote_videos = remote_videos
+
+
 class ExportService:
     """Export conflict resolution, rclone upload orchestration, parity verification, and post-upload actions."""
 
@@ -57,6 +73,7 @@ class ExportService:
         pinned: bool,
         target_drive_folder: str | None,
         summary: dict[str, Any],
+        allow_remote_video_mismatch: bool = False,
     ) -> dict[str, Any]:
         remote_subdir = MEDIA_TYPE_MAP[media_type]["remote_subdir"]
         link_folder_name = (
@@ -70,13 +87,30 @@ class ExportService:
         )
         self._c.rclone.validate_remote_child_path(remote_path)
 
+        verified_ok = True
         if post_action == "delete_local":
             try:
                 ok, verify_msg = await self._c.rclone.verify_local_backed_up_on_remote(resolved_local, remote_path)
             except Exception as exc:
                 raise ValueError(f"Drive verification failed (local copy preserved): {exc}") from exc
             if not ok:
-                raise ValueError(f"Drive verification failed (local copy preserved): {verify_msg}")
+                verified_ok = False
+                try:
+                    local_videos, remote_videos = await self._c.rclone.collect_video_comparison(
+                        resolved_local, remote_path
+                    )
+                except Exception as exc:
+                    raise ValueError(f"Drive verification failed (local copy preserved): {exc}") from exc
+                if not remote_videos:
+                    raise ValueError(
+                        f"Drive verification failed (local copy preserved): no non-empty video files found on remote '{remote_path}'"
+                    )
+                if not allow_remote_video_mismatch:
+                    raise RemoteVideoMismatchError(
+                        f"Drive verification failed (local copy preserved): {verify_msg}",
+                        local_videos=local_videos,
+                        remote_videos=remote_videos,
+                    )
         else:
             try:
                 remote_files = await self._c.rclone.list_remote_files(remote_path)
@@ -157,7 +191,11 @@ class ExportService:
                 )
                 await self._c.sync_leaving_soon()
             await self._c.jellyfin.refresh_library()
-            done_label = f"Verified existing Drive copy ({link_folder_name}) · Deleted locally"
+            done_label = (
+                f"Verified existing Drive copy ({link_folder_name}) · Deleted locally"
+                if verified_ok
+                else f"Kept existing Drive copy ({link_folder_name}) · Deleted locally (video mismatch confirmed)"
+            )
         else:
             done_label = f"Linked existing Drive copy ({link_folder_name}) (kept local)"
 
@@ -179,7 +217,7 @@ class ExportService:
         completed = await self._c.db.arun(
             self._c.db.update_export,
             row["id"],
-            verified_remote=1,
+            verified_remote=1 if verified_ok else 0,
             completed_at=now_iso,
             last_error=None,
         ) or row
@@ -199,6 +237,7 @@ class ExportService:
         conflict_mode: str = "separate",
         target_drive_folder: str | None = None,
         replace_remote_folder: str | None = None,
+        allow_remote_video_mismatch: bool = False,
     ) -> dict[str, Any]:
         if media_type not in MEDIA_TYPE_MAP:
             raise ValueError(f"Unsupported media_type: {media_type}")
@@ -244,6 +283,7 @@ class ExportService:
                 pinned=pinned,
                 target_drive_folder=target_drive_folder or replace_remote_folder,
                 summary=summary,
+                allow_remote_video_mismatch=allow_remote_video_mismatch,
             )
 
         remote_subdir = MEDIA_TYPE_MAP[media_type]["remote_subdir"]

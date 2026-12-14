@@ -420,6 +420,14 @@
             <input type="date" id="export-custom-date-input" />
           </div>
         </div>
+
+        <div class="export-mismatch-box hidden" id="export-mismatch-box" role="alert">
+          <div class="export-mismatch-title" id="export-mismatch-title">Remote video differs from local file</div>
+          <p class="export-mismatch-note" id="export-mismatch-note">
+            The remote copy has a different file size or hash (likely a different encode or resolution). Review both video lists before deleting your local files:
+          </p>
+          <div class="export-compare-grid" id="export-mismatch-grid"></div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" id="export-cancel-btn" type="button">Cancel</button>
