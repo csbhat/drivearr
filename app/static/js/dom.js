@@ -173,7 +173,7 @@ export function createPosterThumb(posterUrl, mediaType, title, showImage = true)
   return wrap;
 }
 
-export function appendTitleAndYear(titleRow, title, year, watchUrl = null) {
+export function appendTitleAndYear(titleRow, title, year, watchUrl = null, { includeYear = true } = {}) {
   let titleEl;
   if (watchUrl) {
     titleEl = document.createElement("a");
@@ -181,20 +181,194 @@ export function appendTitleAndYear(titleRow, title, year, watchUrl = null) {
     titleEl.href = watchUrl;
     titleEl.target = "_blank";
     titleEl.rel = "noopener noreferrer";
-    titleEl.title = "Watch in Jellyfin";
+    titleEl.title = `${title} — Watch in Jellyfin`;
   } else {
     titleEl = document.createElement("span");
     titleEl.className = "item-title";
+    titleEl.title = title;
   }
   titleEl.textContent = title;
   titleRow.appendChild(titleEl);
 
-  if (year) {
+  if (includeYear && year) {
     const yearEl = document.createElement("span");
     yearEl.className = "item-year";
     yearEl.textContent = `(${year})`;
     titleRow.appendChild(yearEl);
   }
+}
+
+export function createGridMetaLine(
+  { year = null, sizeBytes = 0, emptyLabel = "", qualityTag = null, mediaType = "movie", watched = false, watchedTitle = "" } = {}
+) {
+  const el = document.createElement("div");
+  el.className = "item-meta-line";
+
+  const segments = [];
+  if (year) segments.push(String(year));
+  if (sizeBytes > 0) {
+    segments.push(formatBytes(sizeBytes));
+  } else if (emptyLabel) {
+    segments.push(emptyLabel);
+  }
+  if (qualityTag) segments.push(String(qualityTag));
+  if (mediaType === "tv") segments.push("TV");
+
+  const textSpan = document.createElement("span");
+  textSpan.className = "item-meta-text";
+  textSpan.textContent = segments.join(" · ");
+  el.appendChild(textSpan);
+
+  if (watched) {
+    if (segments.length) {
+      const sep = document.createElement("span");
+      sep.className = "meta-sep";
+      sep.setAttribute("aria-hidden", "true");
+      sep.textContent = " · ";
+      el.appendChild(sep);
+    }
+    const watchedEl = document.createElement("span");
+    watchedEl.className = "meta-watched";
+    if (watchedTitle) watchedEl.title = watchedTitle;
+    const dot = document.createElement("span");
+    dot.className = "meta-watched-dot";
+    dot.setAttribute("aria-hidden", "true");
+    watchedEl.appendChild(dot);
+    watchedEl.appendChild(document.createTextNode("Watched"));
+    el.appendChild(watchedEl);
+  }
+
+  return el;
+}
+
+let activeOverflowState = null;
+
+export function closeOverflowMenu() {
+  if (!activeOverflowState) return;
+  const { pop, triggerBtn, cleanup } = activeOverflowState;
+  activeOverflowState = null;
+  if (cleanup) cleanup();
+  if (triggerBtn) triggerBtn.setAttribute("aria-expanded", "false");
+  if (pop) pop.remove();
+}
+
+function positionOverflowMenu(pop, anchorEl) {
+  const rect = anchorEl.getBoundingClientRect();
+  const popRect = pop.getBoundingClientRect();
+  const margin = 8;
+  let left = rect.right - popRect.width;
+  if (left < margin) left = margin;
+  if (left + popRect.width > window.innerWidth - margin) {
+    left = Math.max(margin, window.innerWidth - popRect.width - margin);
+  }
+  let top = rect.bottom + 6;
+  if (top + popRect.height > window.innerHeight - margin) {
+    top = Math.max(margin, rect.top - popRect.height - 6);
+  }
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+export function createOverflowMenu(entries, labelText = "") {
+  const triggerBtn = document.createElement("button");
+  triggerBtn.type = "button";
+  triggerBtn.className = "btn btn-secondary btn-sm btn-overflow";
+  triggerBtn.setAttribute("aria-haspopup", "menu");
+  triggerBtn.setAttribute("aria-expanded", "false");
+  triggerBtn.setAttribute("aria-label", labelText ? `More actions for ${labelText}` : "More actions");
+  triggerBtn.title = "More actions";
+  triggerBtn.innerHTML = `
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="5" cy="12" r="2"></circle>
+      <circle cx="12" cy="12" r="2"></circle>
+      <circle cx="19" cy="12" r="2"></circle>
+    </svg>
+  `;
+
+  triggerBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const wasOpen = activeOverflowState && activeOverflowState.triggerBtn === triggerBtn;
+    closeOverflowMenu();
+    if (wasOpen) return;
+
+    const pop = document.createElement("div");
+    pop.className = "overflow-popover";
+    pop.setAttribute("role", "menu");
+
+    for (const entry of entries) {
+      if (!entry) continue;
+      if (entry.type === "divider") {
+        const div = document.createElement("div");
+        div.className = "overflow-divider";
+        div.setAttribute("role", "separator");
+        pop.appendChild(div);
+        continue;
+      }
+
+      let menuItem;
+      if (entry.href) {
+        menuItem = document.createElement("a");
+        menuItem.href = entry.href;
+        menuItem.target = "_blank";
+        menuItem.rel = "noopener noreferrer";
+      } else {
+        menuItem = document.createElement("button");
+        menuItem.type = "button";
+      }
+      menuItem.className = `overflow-menu-item${entry.danger ? " danger" : ""}`;
+      menuItem.setAttribute("role", "menuitem");
+      menuItem.textContent = entry.label;
+      if (entry.title) menuItem.title = entry.title;
+
+      menuItem.addEventListener("click", (ev) => {
+        if (!entry.href) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+        closeOverflowMenu();
+        if (entry.onClick) {
+          entry.onClick(ev, triggerBtn);
+        }
+      });
+
+      pop.appendChild(menuItem);
+    }
+
+    document.body.appendChild(pop);
+    triggerBtn.setAttribute("aria-expanded", "true");
+    positionOverflowMenu(pop, triggerBtn);
+
+    const onDocClick = (ev) => {
+      if (!pop.contains(ev.target) && !triggerBtn.contains(ev.target)) {
+        closeOverflowMenu();
+      }
+    };
+    const onKeyDown = (ev) => {
+      if (ev.key === "Escape") {
+        closeOverflowMenu();
+        triggerBtn.focus();
+      }
+    };
+    const onResize = () => closeOverflowMenu();
+
+    document.addEventListener("click", onDocClick);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
+
+    activeOverflowState = {
+      pop,
+      triggerBtn,
+      cleanup: () => {
+        document.removeEventListener("click", onDocClick);
+        document.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("resize", onResize);
+      },
+    };
+  });
+
+  return triggerBtn;
 }
 
 export function setEmptyState(container, message) {

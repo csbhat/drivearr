@@ -22,16 +22,18 @@ export async function loadHealth() {
     diskPill.classList.remove("warn", "danger");
     if (isCritical) {
       diskPill.classList.add("danger");
-      diskLabel.textContent = `${free} free / ${total} · Low (<${data.disk.min_free_gib} GiB)`;
+      diskLabel.textContent = `${free} free · Low`;
     } else if (isLow) {
       diskPill.classList.add("warn");
-      diskLabel.textContent = `${free} free / ${total} · Low (<${data.disk.min_free_gib} GiB)`;
+      diskLabel.textContent = `${free} free · Low`;
     } else {
-      diskLabel.textContent = `${free} free / ${total}`;
+      diskLabel.textContent = `${free} free`;
     }
+    const diskTitleParts = [`${free} free of ${total} (${pct}% used)`, data.disk.path];
     if (minFreeBytes > 0) {
-      diskPill.title = `${data.disk.path} (min free guard: ${data.disk.min_free_gib} GiB)`;
+      diskTitleParts.push(`Min free guard: ${data.disk.min_free_gib} GiB`);
     }
+    diskPill.title = diskTitleParts.filter(Boolean).join(" · ");
     $("#disk-bar-fill").style.width = `${pct}%`;
 
     const jfPill = $("#jellyfin-pill");
@@ -39,14 +41,21 @@ export async function loadHealth() {
     jfPill.classList.remove("ok", "warn");
     if (data.jellyfin.authenticated) {
       jfPill.classList.add("ok");
-      $("#jellyfin-label").textContent = `Jellyfin (${data.jellyfin.server_name || "Connected"})`;
+      const serverName = String(data.jellyfin.server_name || "").trim();
+      $("#jellyfin-label").textContent =
+        !serverName || serverName.toLowerCase() === "jellyfin"
+          ? "Jellyfin"
+          : `Jellyfin (${serverName})`;
+      jfPill.title = `Connected to ${serverName || "Jellyfin"} — Configure Jellyfin`;
       warning.classList.add("hidden");
     } else if (data.jellyfin.authenticated === null && data.jellyfin.configured) {
-      $("#jellyfin-label").textContent = "Jellyfin Configured";
+      $("#jellyfin-label").textContent = "Jellyfin";
+      jfPill.title = "Jellyfin configured — Configure Jellyfin";
       warning.classList.add("hidden");
     } else {
       jfPill.classList.add("warn");
       $("#jellyfin-label").textContent = data.jellyfin.configured ? "Jellyfin Auth Error" : "Jellyfin Setup";
+      jfPill.title = "Configure Jellyfin API key";
       warning.classList.remove("hidden");
     }
 
@@ -54,10 +63,6 @@ export async function loadHealth() {
     state.rcloneConfigured = Boolean(data.rclone_configured);
     state.jellyfinPublicUrl = data.jellyfin_public_url || "";
     state.jellyfinServerId = (data.jellyfin && data.jellyfin.server_id) || "";
-    const subtitle = $("#header-subtitle");
-    if (subtitle) {
-      subtitle.textContent = `${state.rcloneRemote || "No remote configured"} → Jellyfin library rotation`;
-    }
     const logoutBtn = $("#logout-btn");
     if (logoutBtn) {
       logoutBtn.classList.toggle("hidden", !data.auth_enabled);

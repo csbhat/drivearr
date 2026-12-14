@@ -10,69 +10,114 @@
 <body>
   <div class="app-shell">
     <header class="topbar">
-      <div class="brand">
-        <img class="brand-logo" src="/static/logo.svg?v=1" alt="Drivearr" width="40" height="40" />
-        <div>
+      <div class="topbar-left">
+        <div class="brand">
+          <img class="brand-logo" src="/static/logo.svg?v=1" alt="Drivearr" width="32" height="32" />
           <h1>Drivearr</h1>
-          <p class="subtitle" id="header-subtitle">Remote storage &rarr; Jellyfin library rotation</p>
         </div>
+
+        <nav class="tabs" role="tablist" aria-label="Library sections">
+          <button class="tab active" data-tab="local" role="tab" aria-selected="true" type="button">
+            Local <span class="tab-count" id="local-tab-count">0</span>
+          </button>
+          <button class="tab" data-tab="catalog" role="tab" aria-selected="false" type="button">
+            Drive <span class="tab-count" id="catalog-tab-count">0</span>
+          </button>
+        </nav>
       </div>
 
       <div class="topbar-meta">
-        <div class="disk-pill" id="disk-pill" title="/media">
-          <div class="disk-text">
-            <span>Library Storage</span>
-            <strong id="disk-label">Loading...</strong>
-          </div>
+        <div class="disk-pill" id="disk-pill" title="Library storage">
+          <span class="disk-label" id="disk-label">Loading...</span>
           <div class="disk-bar"><div class="disk-bar-fill" id="disk-bar-fill"></div></div>
         </div>
 
-        <button class="status-pill" id="jellyfin-pill" type="button" title="Configure Jellyfin API key">
+        <button class="status-pill" id="jellyfin-pill" type="button" title="Configure Jellyfin">
           <span class="dot"></span>
-          <span id="jellyfin-label">Jellyfin...</span>
+          <span id="jellyfin-label">Jellyfin</span>
         </button>
 
-        <select
-          id="bwlimit-select"
-          class="sort-select bwlimit-select"
-          aria-label="Transfer speed limit"
-          title="rclone bandwidth limit (--bwlimit) for subsequent transfers"
-        >
-          <option value="off">Speed: Unlimited</option>
-          <option value="4M">Speed: 4 MB/s</option>
-          <option value="8M">Speed: 8 MB/s</option>
-          <option value="15M">Speed: 15 MB/s</option>
-          <option value="08:00,4M 23:00,off">Speed: Daytime 4M</option>
-        </select>
+        <div class="topbar-controls">
+          <div class="speed-select-wrap" title="rclone bandwidth limit (--bwlimit) for subsequent transfers">
+            <svg class="control-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 14l4-4"></path>
+              <path d="M3.34 19a10 10 0 1 1 17.32 0"></path>
+            </svg>
+            <select
+              id="bwlimit-select"
+              class="speed-select"
+              aria-label="Transfer speed limit"
+            >
+              <option value="off">Speed: Unlimited</option>
+              <option value="4M">Speed: 4 MB/s</option>
+              <option value="8M">Speed: 8 MB/s</option>
+              <option value="15M">Speed: 15 MB/s</option>
+              <option value="08:00,4M 23:00,off">Speed: Daytime 4M</option>
+            </select>
+          </div>
 
-        <button class="btn btn-secondary" id="run-expiry-btn" type="button">
-          Sync &amp; Check Expiry
-        </button>
+          <button
+            class="btn btn-ghost btn-icon"
+            id="run-expiry-btn"
+            type="button"
+            title="Sync Jellyfin &amp; Check Expiry"
+            aria-label="Sync Jellyfin and check expiry"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+              <path d="M3 3v5h5"></path>
+              <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
+              <path d="M16 16h5v5"></path>
+            </svg>
+            <span class="btn-icon-label">Sync</span>
+          </button>
 
-        <button
-          class="btn btn-secondary activity-trigger-btn"
-          id="activity-drawer-btn"
-          type="button"
-          title="Activity &amp; Transfer Logs"
-          aria-label="Open activity logs"
-          aria-expanded="false"
-          aria-controls="activity-drawer"
-        >
-          <svg class="activity-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="9"></circle>
-            <polyline points="12 7 12 12 15.5 14"></polyline>
-          </svg>
-          <span>Activity</span>
-          <span class="activity-job-badge hidden" id="activity-active-badge">0</span>
-        </button>
+          <button
+            class="btn btn-ghost btn-icon activity-trigger-btn"
+            id="activity-drawer-btn"
+            type="button"
+            title="Activity &amp; Transfer Logs"
+            aria-label="Open activity logs"
+            aria-expanded="false"
+            aria-controls="activity-drawer"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"></circle>
+              <polyline points="12 7 12 12 15.5 14"></polyline>
+            </svg>
+            <span class="btn-icon-label">Activity</span>
+            <span class="activity-job-badge hidden" id="activity-active-badge">0</span>
+          </button>
 
-        <button class="btn btn-secondary" id="settings-btn" type="button" title="Drivearr Settings">
-          Settings
-        </button>
+          <button
+            class="btn btn-ghost btn-icon"
+            id="settings-btn"
+            type="button"
+            title="Drivearr Settings"
+            aria-label="Drivearr Settings"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+            <span class="sr-only">Settings</span>
+          </button>
 
-        <button class="btn btn-outline hidden" id="logout-btn" type="button" title="Sign out">
-          Logout
-        </button>
+          <button
+            class="btn btn-ghost btn-icon hidden"
+            id="logout-btn"
+            type="button"
+            title="Sign out"
+            aria-label="Sign out"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+              <polyline points="16 17 21 12 16 7"></polyline>
+              <line x1="21" y1="12" x2="9" y2="12"></line>
+            </svg>
+            <span class="sr-only">Logout</span>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -84,63 +129,80 @@
       <button class="btn btn-primary btn-sm" id="banner-config-btn" type="button">Set API Key</button>
     </div>
 
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="local" role="tab" aria-selected="true" type="button">
-        Local <span class="tab-count" id="local-tab-count">0</span>
-      </button>
-      <button class="tab" data-tab="catalog" role="tab" aria-selected="false" type="button">
-        Drive <span class="tab-count" id="catalog-tab-count">0</span>
-      </button>
-    </nav>
-
     <main>
       <!-- Local Tab (Unified Local Library + Active Rotation) -->
       <section id="tab-local" class="tab-panel active">
         <div class="toolbar toolbar-single">
           <div class="search-wrap">
+            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
             <input id="local-search" type="search" placeholder="Search local movies &amp; TV..." autocomplete="off" />
           </div>
 
-          <select id="local-type-filter" class="sort-select" aria-label="Filter local media type">
-            <option value="all">All Types</option>
-            <option value="movies">Movies</option>
-            <option value="tv">TV Shows</option>
-          </select>
+          <div class="toolbar-filters">
+            <select id="local-type-filter" class="sort-select" aria-label="Filter local media type">
+              <option value="all">All Types</option>
+              <option value="movies">Movies</option>
+              <option value="tv">TV Shows</option>
+            </select>
 
-          <div class="filter-group" id="local-status-filters">
-            <button class="chip active" data-status="all" type="button">All</button>
-            <button class="chip" data-status="in_rotation" type="button">In Rotation</button>
-            <button class="chip" data-status="leaving_soon" type="button">Leaving Soon</button>
-            <button class="chip" data-status="expiry_paused" type="button">Expiry Paused</button>
-            <button class="chip" data-status="local_only" type="button">Local Only</button>
-            <button class="chip" data-status="backed_up" type="button">Backed Up</button>
+            <select id="local-status-filter" class="sort-select" aria-label="Filter local status">
+              <option value="all">Status: All</option>
+              <option value="in_rotation">In Rotation</option>
+              <option value="leaving_soon">Leaving Soon</option>
+              <option value="expiry_paused">Expiry Paused</option>
+              <option value="local_only">Local Only</option>
+              <option value="backed_up">Backed Up</option>
+            </select>
+
+            <select id="local-sort" class="sort-select" aria-label="Sort local library">
+              <option value="title_asc">Sort: Title (A&ndash;Z)</option>
+              <option value="expiry_asc">Sort: Expiry (Soonest)</option>
+              <option value="size_desc">Sort: Size (Largest)</option>
+              <option value="size_asc">Sort: Size (Smallest)</option>
+            </select>
           </div>
-
-          <select id="local-sort" class="sort-select" aria-label="Sort local library">
-            <option value="title_asc">Title (A&ndash;Z)</option>
-            <option value="expiry_asc">Expiry (Soonest)</option>
-            <option value="size_desc">Size (Largest)</option>
-            <option value="size_asc">Size (Smallest)</option>
-          </select>
 
           <div class="view-controls">
             <div class="view-toggle" id="local-view-toggle" role="group" aria-label="Local view mode">
-              <button class="view-toggle-btn active" data-view="list" type="button" title="List view">List</button>
-              <button class="view-toggle-btn" data-view="grid" type="button" title="Grid view">Grid</button>
+              <button class="view-toggle-btn active" data-view="list" type="button" title="List view" aria-label="List view">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="8" y1="6" x2="21" y2="6"></line>
+                  <line x1="8" y1="12" x2="21" y2="12"></line>
+                  <line x1="8" y1="18" x2="21" y2="18"></line>
+                  <circle cx="4" cy="6" r="1"></circle>
+                  <circle cx="4" cy="12" r="1"></circle>
+                  <circle cx="4" cy="18" r="1"></circle>
+                </svg>
+              </button>
+              <button class="view-toggle-btn" data-view="grid" type="button" title="Grid view" aria-label="Grid view">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+                  <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+                  <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+                  <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+                </svg>
+              </button>
             </div>
             <button class="chip active thumb-toggle-btn" id="local-thumbs-toggle" type="button" aria-pressed="true" title="Show or hide poster thumbnails">
               Thumbnails
             </button>
+            <button class="btn btn-secondary btn-icon-refresh" id="refresh-local-btn" type="button" title="Refresh local library &amp; Drive status (Shift+Click to re-fetch all metadata)" aria-label="Refresh local library">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+              </svg>
+            </button>
           </div>
-
-          <button class="btn btn-secondary btn-icon-refresh" id="refresh-local-btn" type="button" title="Refresh local library &amp; Drive status (Shift+Click to re-fetch all metadata)" aria-label="Refresh local library">&#x21bb;</button>
         </div>
 
         <div class="summary-bar" id="local-summary-bar">
           <span class="summary-bar-text" id="local-summary-text">0 in rotation &middot; 0 B rotated &middot; 0 leaving soon</span>
           <label class="toggle-label">
             <input type="checkbox" id="show-history-toggle" />
-            <span>Show removed / failed history</span>
+            <span>Show history</span>
           </label>
         </div>
 
@@ -151,39 +213,65 @@
       <section id="tab-catalog" class="tab-panel">
         <div class="toolbar toolbar-single">
           <div class="search-wrap">
+            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
             <input id="catalog-search" type="search" placeholder="Search Drive movies &amp; TV..." autocomplete="off" />
           </div>
 
-          <select id="catalog-type-filter" class="sort-select" aria-label="Filter Drive media type">
-            <option value="all">All Types</option>
-            <option value="movies">Movies</option>
-            <option value="tv">TV Shows</option>
-          </select>
+          <div class="toolbar-filters">
+            <select id="catalog-type-filter" class="sort-select" aria-label="Filter Drive media type">
+              <option value="all">All Types</option>
+              <option value="movies">Movies</option>
+              <option value="tv">TV Shows</option>
+            </select>
 
-          <div class="filter-group" id="status-filters">
-            <button class="chip active" data-status="all" type="button">All</button>
-            <button class="chip" data-status="remote_only" type="button">Remote Only</button>
-            <button class="chip" data-status="managed" type="button">In Rotation</button>
-            <button class="chip" data-status="local" type="button">Already Local</button>
+            <select id="catalog-status-filter" class="sort-select" aria-label="Filter Drive status">
+              <option value="all">Status: All</option>
+              <option value="remote_only">Remote Only</option>
+              <option value="managed">In Rotation</option>
+              <option value="local">Already Local</option>
+            </select>
+
+            <select id="catalog-sort" class="sort-select" aria-label="Sort Drive catalog">
+              <option value="title_asc">Sort: Title (A&ndash;Z)</option>
+              <option value="size_desc">Sort: Size (Largest)</option>
+              <option value="size_asc">Sort: Size (Smallest)</option>
+            </select>
           </div>
-
-          <select id="catalog-sort" class="sort-select" aria-label="Sort Drive catalog">
-            <option value="title_asc">Title (A&ndash;Z)</option>
-            <option value="size_desc">Size (Largest)</option>
-            <option value="size_asc">Size (Smallest)</option>
-          </select>
 
           <div class="view-controls">
             <div class="view-toggle" id="catalog-view-toggle" role="group" aria-label="Drive view mode">
-              <button class="view-toggle-btn active" data-view="list" type="button" title="List view">List</button>
-              <button class="view-toggle-btn" data-view="grid" type="button" title="Grid view">Grid</button>
+              <button class="view-toggle-btn active" data-view="list" type="button" title="List view" aria-label="List view">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="8" y1="6" x2="21" y2="6"></line>
+                  <line x1="8" y1="12" x2="21" y2="12"></line>
+                  <line x1="8" y1="18" x2="21" y2="18"></line>
+                  <circle cx="4" cy="6" r="1"></circle>
+                  <circle cx="4" cy="12" r="1"></circle>
+                  <circle cx="4" cy="18" r="1"></circle>
+                </svg>
+              </button>
+              <button class="view-toggle-btn" data-view="grid" type="button" title="Grid view" aria-label="Grid view">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+                  <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+                  <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+                  <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+                </svg>
+              </button>
             </div>
             <button class="chip active thumb-toggle-btn" id="catalog-thumbs-toggle" type="button" aria-pressed="true" title="Show or hide poster thumbnails">
               Thumbnails
             </button>
+            <button class="btn btn-secondary btn-icon-refresh" id="refresh-catalog-btn" type="button" title="Refresh Drive catalog (Shift+Click to re-fetch all metadata)" aria-label="Refresh Drive catalog">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+              </svg>
+            </button>
           </div>
-
-          <button class="btn btn-secondary btn-icon-refresh" id="refresh-catalog-btn" type="button" title="Refresh Drive catalog (Shift+Click to re-fetch all metadata)" aria-label="Refresh Drive catalog">&#x21bb;</button>
         </div>
 
         <div id="catalog-list" class="card-list"></div>
@@ -611,8 +699,16 @@
   </div>
 
   <div class="scroll-nav is-hidden" id="scroll-nav" aria-label="Page navigation">
-    <button class="scroll-nav-btn" id="scroll-top-btn" type="button" title="Scroll to top" aria-label="Scroll to top">&uarr; Top</button>
-    <button class="scroll-nav-btn" id="scroll-bottom-btn" type="button" title="Scroll to bottom" aria-label="Scroll to bottom">&darr; Bottom</button>
+    <button class="scroll-nav-btn" id="scroll-top-btn" type="button" title="Scroll to top" aria-label="Scroll to top">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="18 15 12 9 6 15"></polyline>
+      </svg>
+    </button>
+    <button class="scroll-nav-btn" id="scroll-bottom-btn" type="button" title="Scroll to bottom" aria-label="Scroll to bottom">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="6 9 12 15 18 9"></polyline>
+      </svg>
+    </button>
   </div>
 
   <div class="toast-container" id="toast-container"></div>

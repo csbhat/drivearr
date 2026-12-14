@@ -4,12 +4,16 @@ import {
   appendTitleAndYear,
   buildJellyfinItemUrl,
   catalogCardId,
+  closeOverflowMenu,
   copyTextToClipboard,
   createCardCheckbox,
+  createGridMetaLine,
+  createOverflowMenu,
   createPosterThumb,
   createProgressBox,
   formatBytes,
   formatCountdown,
+  formatDate,
   makeBadge,
   makeButton,
   makeLinkButton,
@@ -44,6 +48,7 @@ export async function loadCatalog(forceRefresh = false) {
 }
 
 export function renderCatalog() {
+  closeOverflowMenu();
   const list = $("#catalog-list");
   list.innerHTML = "";
   const isGrid = state.catalogViewMode === "grid";
@@ -99,31 +104,35 @@ export function renderCatalog() {
       : null;
     const watchUrl = watchId ? buildJellyfinItemUrl(watchId) : null;
 
-    appendTitleAndYear(titleRow, item.display_title, item.production_year, watchUrl);
+    appendTitleAndYear(titleRow, item.display_title, item.production_year, watchUrl, {
+      includeYear: !isGrid,
+    });
 
-    titleRow.appendChild(
-      makeBadge(item.media_type === "movie" ? "Movie" : "TV Show", item.media_type === "movie" ? "badge-movie" : "badge-tv")
-    );
+    if (!isGrid) {
+      titleRow.appendChild(
+        makeBadge(item.media_type === "movie" ? "Movie" : "TV Show", item.media_type === "movie" ? "badge-movie" : "badge-tv")
+      );
 
-    if (item.size_bytes > 0) {
-      titleRow.appendChild(makeBadge(formatBytes(item.size_bytes), "badge-size"));
-    } else if (item.file_count === 0) {
-      titleRow.appendChild(makeBadge("Empty (0 B)", "badge-warn"));
-    }
-    if (item.duplicate_count > 1) {
-      const dupBadge = makeBadge(`${item.duplicate_count} copies on Drive`, "badge-warn");
-      if (item.duplicate_siblings && item.duplicate_siblings.length) {
-        dupBadge.title = `Other copies on Drive: ${item.duplicate_siblings
-          .map((s) => `${s.folder_name} (${formatBytes(s.size_bytes)}, ${s.file_count} files)`)
-          .join("; ")}`;
+      if (item.size_bytes > 0) {
+        titleRow.appendChild(makeBadge(formatBytes(item.size_bytes), "badge-size"));
+      } else if (item.file_count === 0) {
+        titleRow.appendChild(makeBadge("Empty (0 B)", "badge-warn"));
       }
-      titleRow.appendChild(dupBadge);
-    }
-    if (item.quality_tag) {
-      titleRow.appendChild(makeBadge(item.quality_tag, "badge-quality"));
-    }
-    if (item.file_count > 0 && item.has_video === false) {
-      titleRow.appendChild(makeBadge("No Video", "badge-warn"));
+      if (item.duplicate_count > 1) {
+        const dupBadge = makeBadge(`${item.duplicate_count} copies on Drive`, "badge-warn");
+        if (item.duplicate_siblings && item.duplicate_siblings.length) {
+          dupBadge.title = `Other copies on Drive: ${item.duplicate_siblings
+            .map((s) => `${s.folder_name} (${formatBytes(s.size_bytes)}, ${s.file_count} files)`)
+            .join("; ")}`;
+        }
+        titleRow.appendChild(dupBadge);
+      }
+      if (item.quality_tag) {
+        titleRow.appendChild(makeBadge(item.quality_tag, "badge-quality"));
+      }
+      if (item.file_count > 0 && item.has_video === false) {
+        titleRow.appendChild(makeBadge("No Video", "badge-warn"));
+      }
     }
 
     const statusBadge = makeBadge("", "badge-local");
@@ -139,18 +148,20 @@ export function renderCatalog() {
         statusBadge.textContent = pct ? `Importing · ${pct}` : "Importing";
       } else if (item.rotation.pinned) {
         statusBadge.className = "badge badge-pinned";
-        statusBadge.textContent = "In Rotation · Expiry Paused";
+        statusBadge.textContent = isGrid ? "Paused" : "In Rotation · Expiry Paused";
       } else {
         const cls = item.rotation.leaving_soon ? "badge-warn" : "badge-active";
         statusBadge.className = `badge ${cls}`;
-        statusBadge.textContent = `In Rotation · ${formatCountdown(item.rotation)}`;
+        statusBadge.textContent = isGrid
+          ? (item.rotation.leaving_soon ? `Leaving Soon · ${formatCountdown(item.rotation)}` : formatCountdown(item.rotation))
+          : `In Rotation · ${formatCountdown(item.rotation)}`;
       }
     } else if (item.local_status === "unmanaged_exact") {
       statusBadge.className = "badge badge-local";
       statusBadge.textContent = "Already Local";
     } else if (item.local_status === "unmanaged_similar") {
       statusBadge.className = "badge badge-local";
-      statusBadge.textContent = "Similar Local Match";
+      statusBadge.textContent = isGrid ? "Similar Local" : "Similar Local Match";
     } else {
       statusBadge.classList.add("hidden");
     }
@@ -160,23 +171,39 @@ export function renderCatalog() {
 
     main.appendChild(titleRow);
 
-    const sub = document.createElement("div");
-    sub.className = "item-sub";
-    let subText = item.folder_name;
-    if (item.file_count > 0) {
-      subText += ` · ${item.file_count} file${item.file_count === 1 ? "" : "s"}`;
-    }
-    if (item.matched_local_folders && item.matched_local_folders.length) {
-      subText += ` · Local: ${item.matched_local_folders.join(", ")}`;
-    }
-    sub.textContent = subText;
-    main.appendChild(sub);
+    if (isGrid) {
+      main.appendChild(
+        createGridMetaLine({
+          year: item.production_year,
+          sizeBytes: item.size_bytes,
+          emptyLabel: item.file_count === 0 ? "Empty" : "",
+          qualityTag: item.quality_tag,
+          mediaType: item.media_type,
+          watched: Boolean(item.rotation && item.rotation.played),
+          watchedTitle: item.rotation && item.rotation.last_played_at
+            ? `Watched on ${formatDate(item.rotation.last_played_at)}`
+            : "Watched in Jellyfin",
+        })
+      );
+    } else {
+      const sub = document.createElement("div");
+      sub.className = "item-sub";
+      let subText = item.folder_name;
+      if (item.file_count > 0) {
+        subText += ` · ${item.file_count} file${item.file_count === 1 ? "" : "s"}`;
+      }
+      if (item.matched_local_folders && item.matched_local_folders.length) {
+        subText += ` · Local: ${item.matched_local_folders.join(", ")}`;
+      }
+      sub.textContent = subText;
+      main.appendChild(sub);
 
-    if (item.overview) {
-      const ov = document.createElement("div");
-      ov.className = "item-overview";
-      ov.textContent = item.overview;
-      main.appendChild(ov);
+      if (item.overview) {
+        const ov = document.createElement("div");
+        ov.className = "item-overview";
+        ov.textContent = item.overview;
+        main.appendChild(ov);
+      }
     }
 
     const isImporting = Boolean(
@@ -191,6 +218,38 @@ export function renderCatalog() {
     const actions = document.createElement("div");
     actions.className = "item-actions";
     actions.dataset.role = "catalog-actions";
+
+    const hasVideo = Boolean(item.has_video || Number(item.video_count || 0) > 0);
+    const buildOverflow = ({ includeStream = false, extraEntries = [] } = {}) => {
+      const entries = [...extraEntries];
+      if (includeStream && hasVideo) {
+        entries.push({
+          label: "Stream",
+          title: `Stream "${item.folder_name}" directly from Drive`,
+          onClick: (_ev, triggerBtn) => openStreamPopover(item, triggerBtn),
+        });
+      }
+      entries.push(
+        {
+          label: "Refresh Metadata",
+          title: `Refresh TMDB metadata & poster for "${item.folder_name}"`,
+          onClick: () => refreshItemMetadata(item, null),
+        },
+        {
+          label: "Rename",
+          title: `Rename "${item.folder_name}" on Google Drive`,
+          onClick: () => renameCatalogFolder(item, null),
+        },
+        { type: "divider" },
+        {
+          label: "Delete",
+          danger: true,
+          title: `Permanently delete "${item.folder_name}" from Google Drive`,
+          onClick: () => deleteCatalogFolder(item, null),
+        }
+      );
+      return createOverflowMenu(entries, item.display_title);
+    };
 
     if (item.local_status === "managed") {
       if (item.rotation && item.rotation.status === "active") {
@@ -209,6 +268,8 @@ export function renderCatalog() {
         actions.appendChild(
           makeButton("Cancel", "btn-danger btn-sm", () => ui.cancelJob("rotation", item.rotation.id))
         );
+      } else {
+        actions.appendChild(buildOverflow({ includeStream: true }));
       }
     } else if (item.local_status === "unmanaged_exact") {
       if (watchUrl) {
@@ -219,25 +280,43 @@ export function renderCatalog() {
           ui.openTtlModal({ mode: "adopt", item, localFolderName: item.matched_local_folders[0] })
         )
       );
+      actions.appendChild(buildOverflow({ includeStream: true }));
     } else if (item.local_status === "unmanaged_similar") {
       if (watchUrl) {
         actions.appendChild(makeLinkButton("Watch", "btn-watch btn-sm", watchUrl, "Watch in Jellyfin"));
+        actions.appendChild(
+          makeButton("Adopt Local", "btn-secondary btn-sm", () =>
+            ui.openTtlModal({ mode: "adopt", item, localFolderName: item.matched_local_folders[0] })
+          )
+        );
+        actions.appendChild(
+          buildOverflow({
+            includeStream: true,
+            extraEntries: [
+              {
+                label: "Import from Drive",
+                title: `Import "${item.folder_name}" from Google Drive`,
+                onClick: () => ui.openTtlModal({ mode: "import", item }),
+              },
+            ],
+          })
+        );
+      } else {
+        actions.appendChild(
+          makeButton("Adopt Local", "btn-secondary btn-sm", () =>
+            ui.openTtlModal({ mode: "adopt", item, localFolderName: item.matched_local_folders[0] })
+          )
+        );
+        actions.appendChild(
+          makeButton("Import", "btn-primary btn-sm", () => ui.openTtlModal({ mode: "import", item }))
+        );
+        actions.appendChild(buildOverflow({ includeStream: true }));
       }
-      actions.appendChild(
-        makeButton("Adopt Local", "btn-secondary btn-sm", () =>
-          ui.openTtlModal({ mode: "adopt", item, localFolderName: item.matched_local_folders[0] })
-        )
-      );
-      actions.appendChild(
-        makeButton("Import", "btn-primary btn-sm", () => ui.openTtlModal({ mode: "import", item }))
-      );
     } else {
       actions.appendChild(
         makeButton("Import", "btn-primary btn-sm", () => ui.openTtlModal({ mode: "import", item }))
       );
-    }
-    if (!isImporting) {
-      if (item.has_video || Number(item.video_count || 0) > 0) {
+      if (hasVideo) {
         const streamBtn = makeButton("Stream", "btn-stream btn-sm", (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -246,38 +325,12 @@ export function renderCatalog() {
         streamBtn.title = `Stream "${item.folder_name}" directly from Drive`;
         actions.appendChild(streamBtn);
       }
-
-      const refreshMetaBtn = makeButton("Refresh Metadata", "btn-outline btn-sm", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        refreshItemMetadata(item, refreshMetaBtn);
-      });
-      refreshMetaBtn.type = "button";
-      refreshMetaBtn.title = `Refresh TMDB metadata & poster for "${item.folder_name}"`;
-      actions.appendChild(refreshMetaBtn);
-
-      const renameBtn = makeButton("Rename", "btn-outline btn-sm", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        renameCatalogFolder(item, renameBtn);
-      });
-      renameBtn.type = "button";
-      renameBtn.title = `Rename "${item.folder_name}" on Google Drive`;
-      actions.appendChild(renameBtn);
-
-      const deleteBtn = makeButton("Delete", "btn-danger btn-sm", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        deleteCatalogFolder(item, deleteBtn);
-      });
-      deleteBtn.type = "button";
-      deleteBtn.title = `Permanently delete "${item.folder_name}" from Google Drive`;
-      actions.appendChild(deleteBtn);
+      actions.appendChild(buildOverflow({ includeStream: false }));
     }
 
     card.appendChild(createCardCheckbox(item.remote_path, card, item.display_title));
     if (isGrid) {
-      const posterEl = createPosterThumb(item.poster_url, item.media_type, item.display_title, showThumbs);
+      const posterEl = createPosterThumb(item.poster_url, item.media_type, item.display_title, true);
       posterEl.appendChild(statusBadge);
       card.appendChild(posterEl);
     } else if (showThumbs) {

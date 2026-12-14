@@ -4,7 +4,10 @@ import {
   appendTitleAndYear,
   buildJellyfinItemUrl,
   catalogCardId,
+  closeOverflowMenu,
   createCardCheckbox,
+  createGridMetaLine,
+  createOverflowMenu,
   createPosterThumb,
   createProgressBox,
   formatBytes,
@@ -227,6 +230,7 @@ export function buildUnifiedLocalItems() {
 }
 
 export function renderLocalLibrary() {
+  closeOverflowMenu();
   const list = $("#local-list");
   list.innerHTML = "";
   const isGrid = state.localViewMode === "grid";
@@ -304,15 +308,19 @@ export function renderLocalLibrary() {
 
     const watchId = !item._fromRotationOnly ? (item.jellyfin_item_id || (rot && rot.jellyfin_item_id)) : null;
     const watchUrl = watchId ? buildJellyfinItemUrl(watchId) : null;
-    appendTitleAndYear(titleRow, item.display_title, item.production_year, watchUrl);
+    appendTitleAndYear(titleRow, item.display_title, item.production_year, watchUrl, {
+      includeYear: !isGrid,
+    });
 
-    if (item.size_bytes > 0) {
-      const sizeBadge = makeBadge(formatBytes(item.size_bytes), "badge-size");
-      sizeBadge.dataset.role = "size-badge";
-      titleRow.appendChild(sizeBadge);
-    }
-    if (item.quality_tag) {
-      titleRow.appendChild(makeBadge(item.quality_tag, "badge-quality"));
+    if (!isGrid) {
+      if (item.size_bytes > 0) {
+        const sizeBadge = makeBadge(formatBytes(item.size_bytes), "badge-size");
+        sizeBadge.dataset.role = "size-badge";
+        titleRow.appendChild(sizeBadge);
+      }
+      if (item.quality_tag) {
+        titleRow.appendChild(makeBadge(item.quality_tag, "badge-quality"));
+      }
     }
 
     const driveBadge = makeBadge("", "badge-local");
@@ -361,70 +369,84 @@ export function renderLocalLibrary() {
       }
     } else if (item.drive_status === "on_drive_exact") {
       driveBadge.className = "badge badge-active";
-      driveBadge.textContent = "Backed Up · Kept Local";
+      driveBadge.textContent = isGrid ? "Backed Up" : "Backed Up · Kept Local";
     } else if (item.drive_status === "on_drive_similar") {
       driveBadge.className = "badge badge-warn";
-      driveBadge.textContent = "Similar on Drive";
+      driveBadge.textContent = isGrid ? "Similar Match" : "Similar on Drive";
     } else {
       driveBadge.className = "badge badge-local";
       driveBadge.textContent = "Local Only";
     }
     if (!isGrid) {
       titleRow.appendChild(driveBadge);
-    }
-
-    if (rot && rot.played) {
-      const watchedBadge = makeBadge("Watched", "badge-watched");
-      watchedBadge.title = rot.last_played_at
-        ? `Watched on ${formatDate(rot.last_played_at)}`
-        : "Watched in Jellyfin";
-      titleRow.appendChild(watchedBadge);
+      if (rot && rot.played) {
+        const watchedBadge = makeBadge("Watched", "badge-watched");
+        watchedBadge.title = rot.last_played_at
+          ? `Watched on ${formatDate(rot.last_played_at)}`
+          : "Watched in Jellyfin";
+        titleRow.appendChild(watchedBadge);
+      }
     }
 
     main.appendChild(titleRow);
 
-    const sub = document.createElement("div");
-    sub.className = "item-sub";
-    sub.dataset.role = "sub-meta";
-    const parts = [item.folder_name];
-    const assets = [];
-    if (item.video_count) assets.push(`${item.video_count} video`);
-    if (item.subtitle_count) assets.push(`${item.subtitle_count} sub`);
-    if (item.artwork_count) assets.push(`${item.artwork_count} art`);
-    if (item.nfo_count) assets.push(`${item.nfo_count} nfo`);
-    if (assets.length) parts.push(assets.join(" · "));
-    const isPresentOnDisk = !item._fromRotationOnly;
-    if (rot) {
-      if (!rot.pinned && rot.expires_at && rot.status === "active") {
-        parts.push(`Expires ${formatDate(rot.expires_at)}`);
+    if (isGrid) {
+      main.appendChild(
+        createGridMetaLine({
+          year: item.production_year,
+          sizeBytes: item.size_bytes,
+          qualityTag: item.quality_tag,
+          mediaType: item.media_type,
+          watched: Boolean(rot && rot.played),
+          watchedTitle: rot && rot.last_played_at
+            ? `Watched on ${formatDate(rot.last_played_at)}`
+            : "Watched in Jellyfin",
+        })
+      );
+    } else {
+      const sub = document.createElement("div");
+      sub.className = "item-sub";
+      sub.dataset.role = "sub-meta";
+      const parts = [item.folder_name];
+      const assets = [];
+      if (item.video_count) assets.push(`${item.video_count} video`);
+      if (item.subtitle_count) assets.push(`${item.subtitle_count} sub`);
+      if (item.artwork_count) assets.push(`${item.artwork_count} art`);
+      if (item.nfo_count) assets.push(`${item.nfo_count} nfo`);
+      if (assets.length) parts.push(assets.join(" · "));
+      const isPresentOnDisk = !item._fromRotationOnly;
+      if (rot) {
+        if (!rot.pinned && rot.expires_at && rot.status === "active") {
+          parts.push(`Expires ${formatDate(rot.expires_at)}`);
+        }
+        if (
+          (["queued", "importing", "removing"].includes(rot.status) ||
+            (!isPresentOnDisk && rot.status === "cancelled")) &&
+          rot.progress_text
+        ) {
+          parts.push(rot.progress_text);
+        }
+      } else if (item.matched_drive_folders && item.matched_drive_folders.length) {
+        parts.push(`Drive: ${item.matched_drive_folders.join(", ")}`);
       }
-      if (
-        (["queued", "importing", "removing"].includes(rot.status) ||
-          (!isPresentOnDisk && rot.status === "cancelled")) &&
-        rot.progress_text
-      ) {
-        parts.push(rot.progress_text);
+      if (exp && (exp.status === "completed" || exp.status === "cancelled") && exp.progress_text) {
+        const isStaleDeletedOrExpired =
+          isPresentOnDisk &&
+          (exp.post_action === "delete_local" ||
+            /\b(deleted locally|removed|expired)\b/i.test(exp.progress_text));
+        if (!isStaleDeletedOrExpired) {
+          parts.push(exp.progress_text);
+        }
       }
-    } else if (item.matched_drive_folders && item.matched_drive_folders.length) {
-      parts.push(`Drive: ${item.matched_drive_folders.join(", ")}`);
-    }
-    if (exp && (exp.status === "completed" || exp.status === "cancelled") && exp.progress_text) {
-      const isStaleDeletedOrExpired =
-        isPresentOnDisk &&
-        (exp.post_action === "delete_local" ||
-          /\b(deleted locally|removed|expired)\b/i.test(exp.progress_text));
-      if (!isStaleDeletedOrExpired) {
-        parts.push(exp.progress_text);
-      }
-    }
-    sub.textContent = parts.join(" · ");
-    main.appendChild(sub);
+      sub.textContent = parts.join(" · ");
+      main.appendChild(sub);
 
-    if (item.overview) {
-      const ov = document.createElement("div");
-      ov.className = "item-overview";
-      ov.textContent = item.overview;
-      main.appendChild(ov);
+      if (item.overview) {
+        const ov = document.createElement("div");
+        ov.className = "item-overview";
+        ov.textContent = item.overview;
+        main.appendChild(ov);
+      }
     }
 
     if (isBusyRot) {
@@ -468,6 +490,35 @@ export function renderLocalLibrary() {
         const manageBtn = makeButton("Manage", "btn-secondary btn-sm", () => ui.openExpiryModal(rot));
         manageBtn.title = "Manage expiration and lifecycle actions";
         actions.appendChild(manageBtn);
+        actions.appendChild(
+          createOverflowMenu(
+            [
+              {
+                label: "Refresh Metadata",
+                title: `Refresh TMDB metadata & poster for "${item.folder_name}"`,
+                onClick: () => ui.refreshItemMetadata(item, null),
+              },
+              {
+                label: rot.pinned ? "Resume Expiry" : "Pause Expiry",
+                title: rot.pinned ? "Resume automatic expiration" : "Pause automatic expiration",
+                onClick: () => ui.togglePin(rot.id, !rot.pinned),
+              },
+              {
+                label: "Unmanage (Keep Local)",
+                title: "Stop rotating and keep local files on disk",
+                onClick: () => ui.openRemoveModal(rot, "unmanage"),
+              },
+              { type: "divider" },
+              {
+                label: "Delete Local Copy",
+                danger: true,
+                title: "Verify remote backup and delete local copy",
+                onClick: () => ui.openRemoveModal(rot, "remove"),
+              },
+            ],
+            item.display_title
+          )
+        );
       } else if (rot.status === "queued" || rot.status === "importing") {
         actions.appendChild(
           makeButton("Cancel", "btn-danger btn-sm", () => cancelJob("rotation", rot.id))
@@ -485,23 +536,26 @@ export function renderLocalLibrary() {
         );
       }
     } else if (isRetryableExport) {
-      if (watchUrl) {
-        actions.appendChild(makeLinkButton("Watch", "btn-watch btn-sm", watchUrl, "Watch in Jellyfin"));
-      }
       actions.appendChild(
         makeButton("Retry", "btn-primary btn-sm", () => retryJob("export", exp.id))
       );
       actions.appendChild(
         makeButton("Export", "btn-secondary btn-sm", () => ui.openExportModal(item))
       );
-      const refreshMetaBtn = makeButton("Refresh Metadata", "btn-outline btn-sm", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        ui.refreshItemMetadata(item, refreshMetaBtn);
+      const overflowEntries = [];
+      if (watchUrl) {
+        overflowEntries.push({
+          label: "Watch in Jellyfin",
+          href: watchUrl,
+          title: "Watch in Jellyfin",
+        });
+      }
+      overflowEntries.push({
+        label: "Refresh Metadata",
+        title: `Refresh TMDB metadata & poster for "${item.folder_name}"`,
+        onClick: () => ui.refreshItemMetadata(item, null),
       });
-      refreshMetaBtn.type = "button";
-      refreshMetaBtn.title = `Refresh TMDB metadata & poster for "${item.folder_name}"`;
-      actions.appendChild(refreshMetaBtn);
+      actions.appendChild(createOverflowMenu(overflowEntries, item.display_title));
     } else {
       if (watchUrl) {
         actions.appendChild(makeLinkButton("Watch", "btn-watch btn-sm", watchUrl, "Watch in Jellyfin"));
@@ -509,19 +563,23 @@ export function renderLocalLibrary() {
       actions.appendChild(
         makeButton("Export", "btn-primary btn-sm", () => ui.openExportModal(item))
       );
-      const refreshMetaBtn = makeButton("Refresh Metadata", "btn-outline btn-sm", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        ui.refreshItemMetadata(item, refreshMetaBtn);
-      });
-      refreshMetaBtn.type = "button";
-      refreshMetaBtn.title = `Refresh TMDB metadata & poster for "${item.folder_name}"`;
-      actions.appendChild(refreshMetaBtn);
+      actions.appendChild(
+        createOverflowMenu(
+          [
+            {
+              label: "Refresh Metadata",
+              title: `Refresh TMDB metadata & poster for "${item.folder_name}"`,
+              onClick: () => ui.refreshItemMetadata(item, null),
+            },
+          ],
+          item.display_title
+        )
+      );
     }
 
     card.appendChild(createCardCheckbox(itemKeyForTab("local", item), card, item.display_title));
     if (isGrid) {
-      const posterEl = createPosterThumb(item.poster_url, item.media_type, item.display_title, showThumbs);
+      const posterEl = createPosterThumb(item.poster_url, item.media_type, item.display_title, true);
       posterEl.appendChild(driveBadge);
       card.appendChild(posterEl);
     } else if (showThumbs) {
@@ -754,6 +812,7 @@ export function updateBulkBar() {
   if (!bar || !countEl || !actionsEl) return;
 
   const selected = getSelectedItemsForActiveTab();
+  document.body.classList.toggle("has-selection", selected.length > 0);
   if (!selected.length) {
     bar.classList.add("hidden");
     actionsEl.replaceChildren();
@@ -876,6 +935,7 @@ export async function runBulkExtend(selected, days) {
 }
 
 export function switchTab(tabName) {
+  closeOverflowMenu();
   state.activeTab = tabName;
   clearSelection();
   document.querySelectorAll(".tab").forEach((el) => {

@@ -63,6 +63,7 @@ Object.assign(ui, {
   openBulkUnmanageModal,
   openExpiryModal,
   openExportModal,
+  openRemoveModal,
   openTtlModal,
   patchExportDom,
   patchJobDom,
@@ -70,6 +71,7 @@ Object.assign(ui, {
   renderLocalLibrary,
   switchTab,
   syncPolling,
+  togglePin,
   updateBulkBar,
   updateLocalSummaryBar,
 });
@@ -85,13 +87,14 @@ function initEvents() {
     loadCatalog(false);
   });
 
-  $("#status-filters").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-status]");
-    if (!btn) return;
-    state.catalogStatus = btn.dataset.status;
-    $("#status-filters").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === btn));
-    renderCatalog();
-  });
+  const catalogStatusEl = $("#catalog-status-filter");
+  if (catalogStatusEl) {
+    catalogStatusEl.value = state.catalogStatus;
+    catalogStatusEl.addEventListener("change", (e) => {
+      state.catalogStatus = e.target.value;
+      renderCatalog();
+    });
+  }
 
   let searchTimer = null;
   $("#catalog-search").addEventListener("input", (e) => {
@@ -128,12 +131,21 @@ function initEvents() {
     onRender
   ) => {
     const toggleEl = $(toggleSel);
+    const thumbsBtn = $(thumbsSel);
+    const syncThumbsVisibility = () => {
+      if (!thumbsBtn) return;
+      thumbsBtn.classList.toggle("hidden", getMode() === "grid");
+    };
+
     if (toggleEl) {
       const syncBtns = () => {
         const cur = getMode();
         toggleEl.querySelectorAll("[data-view]").forEach((btn) => {
-          btn.classList.toggle("active", btn.dataset.view === cur);
+          const isActive = btn.dataset.view === cur;
+          btn.classList.toggle("active", isActive);
+          btn.setAttribute("aria-pressed", isActive ? "true" : "false");
         });
+        syncThumbsVisibility();
       };
       syncBtns();
       toggleEl.addEventListener("click", (e) => {
@@ -148,7 +160,6 @@ function initEvents() {
       });
     }
 
-    const thumbsBtn = $(thumbsSel);
     if (thumbsBtn) {
       const syncThumbs = () => {
         const enabled = Boolean(getThumbs());
@@ -156,6 +167,7 @@ function initEvents() {
         thumbsBtn.setAttribute("aria-pressed", enabled ? "true" : "false");
       };
       syncThumbs();
+      syncThumbsVisibility();
       thumbsBtn.addEventListener("click", () => {
         const next = !getThumbs();
         setThumbs(next);
@@ -243,13 +255,14 @@ function initEvents() {
     loadLocalLibrary(false);
   });
 
-  $("#local-status-filters").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-status]");
-    if (!btn) return;
-    state.localStatus = btn.dataset.status;
-    $("#local-status-filters").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === btn));
-    renderLocalLibrary();
-  });
+  const localStatusEl = $("#local-status-filter");
+  if (localStatusEl) {
+    localStatusEl.value = state.localStatus;
+    localStatusEl.addEventListener("change", (e) => {
+      state.localStatus = e.target.value;
+      renderLocalLibrary();
+    });
+  }
 
   let localSearchTimer = null;
   $("#local-search").addEventListener("input", (e) => {
