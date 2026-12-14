@@ -2,6 +2,55 @@ import { state, ui } from "./state.js";
 
 export const $ = (sel) => document.querySelector(sel);
 
+export function remoteProviderName() {
+  return state.remoteProvider || "Cloud";
+}
+
+export function remoteProviderShortName() {
+  return state.remoteProviderShort || "Cloud";
+}
+
+export function applyRemoteProviderLabels() {
+  const full = remoteProviderName();
+  const short = remoteProviderShortName();
+
+  const catalogTab = $("#catalog-tab-btn") || document.querySelector('.tab[data-tab="catalog"]');
+  const catalogTabLabel = $("#catalog-tab-label");
+  if (catalogTabLabel) catalogTabLabel.textContent = short;
+  if (catalogTab) {
+    catalogTab.title = state.rcloneRemote ? `${full} (${state.rcloneRemote})` : full;
+  }
+
+  const catalogSearch = $("#catalog-search");
+  if (catalogSearch) catalogSearch.placeholder = `Search ${full} movies & TV...`;
+
+  const refreshLocalBtn = $("#refresh-local-btn");
+  if (refreshLocalBtn) {
+    refreshLocalBtn.title = `Refresh local library & ${full} status (Shift+Click to re-fetch all metadata)`;
+  }
+
+  const refreshCatalogBtn = $("#refresh-catalog-btn");
+  if (refreshCatalogBtn) {
+    refreshCatalogBtn.title = `Refresh ${full} catalog (Shift+Click to re-fetch all metadata)`;
+    refreshCatalogBtn.setAttribute("aria-label", `Refresh ${full} catalog`);
+  }
+
+  const renameOpt = document.querySelector('#activity-type-filter option[value="rename"]');
+  if (renameOpt) renameOpt.textContent = `${short} Rename`;
+
+  const exportTitle = $("#export-modal-title");
+  if (exportTitle) exportTitle.textContent = `Export to ${full}`;
+
+  const exportMatchesTitle = $("#export-matches-title");
+  if (exportMatchesTitle) exportMatchesTitle.textContent = `Existing ${full} matches found:`;
+
+  const exportReplaceLabel = $("#export-mode-replace-label");
+  if (exportReplaceLabel) exportReplaceLabel.textContent = `Replace existing ${full} folder`;
+
+  const exportLinkLabel = $("#export-mode-link-label");
+  if (exportLinkLabel) exportLinkLabel.textContent = `Link existing ${full} copy (skip upload)`;
+}
+
 export function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return "0 B";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];

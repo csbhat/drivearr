@@ -34,6 +34,8 @@ export const VIEW_STORAGE_KEYS = {
 export const state = {
   activeTab: "local",
   rcloneRemote: "",
+  remoteProvider: "Cloud",
+  remoteProviderShort: "Cloud",
   rcloneConfigured: false,
   jellyfinPublicUrl: "",
   jellyfinServerId: "",

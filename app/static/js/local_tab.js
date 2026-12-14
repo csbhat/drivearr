@@ -18,6 +18,8 @@ import {
   makeBadge,
   makeButton,
   makeLinkButton,
+  remoteProviderName,
+  remoteProviderShortName,
   scheduleScrollNavUpdate,
   setEmptyState,
   sortItems,
@@ -137,7 +139,7 @@ export function patchJobDom(job) {
 export async function loadLocalLibrary(forceRefresh = false) {
   const list = $("#local-list");
   if (!state.localItems.length || forceRefresh) {
-    setEmptyState(list, "Scanning local library & comparing with Drive...");
+    setEmptyState(list, `Scanning local library & comparing with ${remoteProviderName()}...`);
   }
   try {
     const params = new URLSearchParams({
@@ -372,7 +374,7 @@ export function renderLocalLibrary() {
       driveBadge.textContent = isGrid ? "Backed Up" : "Backed Up · Kept Local";
     } else if (item.drive_status === "on_drive_similar") {
       driveBadge.className = "badge badge-warn";
-      driveBadge.textContent = isGrid ? "Similar Match" : "Similar on Drive";
+      driveBadge.textContent = isGrid ? "Similar Match" : `Similar on ${remoteProviderShortName()}`;
     } else {
       driveBadge.className = "badge badge-local";
       driveBadge.textContent = "Local Only";
@@ -427,7 +429,7 @@ export function renderLocalLibrary() {
           parts.push(rot.progress_text);
         }
       } else if (item.matched_drive_folders && item.matched_drive_folders.length) {
-        parts.push(`Drive: ${item.matched_drive_folders.join(", ")}`);
+        parts.push(`${remoteProviderShortName()}: ${item.matched_drive_folders.join(", ")}`);
       }
       if (exp && (exp.status === "completed" || exp.status === "cancelled") && exp.progress_text) {
         const isStaleDeletedOrExpired =

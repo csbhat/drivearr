@@ -460,9 +460,12 @@ async def get_health(deep: bool = Query(default=False)) -> dict:
     active = await db.arun(db.list_rotations, ("queued", "importing", "active", "removing"))
     exporting_rows = await db.arun(db.list_exports, ("queued", "exporting"))
     rclone_cfg_exists = settings.rclone_config_path.is_file()
+    remote_provider, remote_provider_short = await rclone_client.get_remote_provider_info()
     return {
         "status": "ok",
         "rclone_remote": settings.rclone_remote,
+        "remote_provider": remote_provider,
+        "remote_provider_short": remote_provider_short,
         "rclone_config_exists": rclone_cfg_exists,
         "rclone_configured": bool(settings.rclone_remote and rclone_cfg_exists),
         "local_library_root": str(library_path),
@@ -1044,6 +1047,7 @@ async def get_settings() -> dict:
     tg_token = settings.telegram_bot_token
     jf_status = await jellyfin_client.test_connection()
     rclone_info = await rclone_client.list_remotes()
+    remote_provider, remote_provider_short = await rclone_client.get_remote_provider_info()
     subpaths = await db.arun(_load_rclone_remote_subpaths)
     bwlimit_val = await db.arun(db.get_bwlimit, settings.rclone_bwlimit)
     has_pwd = bool(
@@ -1051,6 +1055,8 @@ async def get_settings() -> dict:
     )
     return {
         "rclone_remote": settings.rclone_remote,
+        "remote_provider": remote_provider,
+        "remote_provider_short": remote_provider_short,
         "rclone_remote_subpaths": subpaths,
         "rclone_config_exists": rclone_info["config_exists"],
         "rclone_config_path": rclone_info["config_path"],

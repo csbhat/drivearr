@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { $, formatBytes, toast } from "./dom.js";
+import { $, applyRemoteProviderLabels, formatBytes, toast } from "./dom.js";
 import { state, ui } from "./state.js";
 
 const RCLONE_SUBPATHS_KEY = "drivearr_rclone_subpaths";
@@ -60,9 +60,12 @@ export async function loadHealth() {
     }
 
     state.rcloneRemote = data.rclone_remote || "";
+    state.remoteProvider = data.remote_provider || "Cloud";
+    state.remoteProviderShort = data.remote_provider_short || "Cloud";
     state.rcloneConfigured = Boolean(data.rclone_configured);
     state.jellyfinPublicUrl = data.jellyfin_public_url || "";
     state.jellyfinServerId = (data.jellyfin && data.jellyfin.server_id) || "";
+    applyRemoteProviderLabels();
     const logoutBtn = $("#logout-btn");
     if (logoutBtn) {
       logoutBtn.classList.toggle("hidden", !data.auth_enabled);

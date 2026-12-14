@@ -20,8 +20,8 @@
           <button class="tab active" data-tab="local" role="tab" aria-selected="true" type="button">
             Local <span class="tab-count" id="local-tab-count">0</span>
           </button>
-          <button class="tab" data-tab="catalog" role="tab" aria-selected="false" type="button">
-            Drive <span class="tab-count" id="catalog-tab-count">0</span>
+          <button class="tab" id="catalog-tab-btn" data-tab="catalog" role="tab" aria-selected="false" type="button" title="Cloud">
+            <span id="catalog-tab-label">Cloud</span> <span class="tab-count" id="catalog-tab-count">0</span>
           </button>
         </nav>
       </div>
@@ -189,7 +189,7 @@
             <button class="chip active thumb-toggle-btn" id="local-thumbs-toggle" type="button" aria-pressed="true" title="Show or hide poster thumbnails">
               Thumbnails
             </button>
-            <button class="btn btn-secondary btn-icon-refresh" id="refresh-local-btn" type="button" title="Refresh local library &amp; Drive status (Shift+Click to re-fetch all metadata)" aria-label="Refresh local library">
+            <button class="btn btn-secondary btn-icon-refresh" id="refresh-local-btn" type="button" title="Refresh local library &amp; Cloud status (Shift+Click to re-fetch all metadata)" aria-label="Refresh local library">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="23 4 23 10 17 10"></polyline>
                 <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
@@ -217,7 +217,7 @@
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
-            <input id="catalog-search" type="search" placeholder="Search Drive movies &amp; TV..." autocomplete="off" />
+            <input id="catalog-search" type="search" placeholder="Search Cloud movies &amp; TV..." autocomplete="off" />
           </div>
 
           <div class="toolbar-filters">
@@ -265,7 +265,7 @@
             <button class="chip active thumb-toggle-btn" id="catalog-thumbs-toggle" type="button" aria-pressed="true" title="Show or hide poster thumbnails">
               Thumbnails
             </button>
-            <button class="btn btn-secondary btn-icon-refresh" id="refresh-catalog-btn" type="button" title="Refresh Drive catalog (Shift+Click to re-fetch all metadata)" aria-label="Refresh Drive catalog">
+            <button class="btn btn-secondary btn-icon-refresh" id="refresh-catalog-btn" type="button" title="Refresh Cloud catalog (Shift+Click to re-fetch all metadata)" aria-label="Refresh Cloud catalog">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="23 4 23 10 17 10"></polyline>
                 <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
@@ -313,7 +313,7 @@
             <option value="expiry">Expiry &amp; Pause</option>
             <option value="unmanage">Unmanage</option>
             <option value="jellyfin">Jellyfin Sync</option>
-            <option value="rename">Drive Rename</option>
+            <option value="rename">Cloud Rename</option>
           </select>
         </div>
       </div>
@@ -324,11 +324,11 @@
     </aside>
   </div>
 
-  <!-- Export to Drive Modal -->
+  <!-- Export to Remote Modal -->
   <div class="modal-backdrop hidden" id="export-modal">
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
       <div class="modal-header">
-        <h2 id="export-modal-title">Export to Google Drive</h2>
+        <h2 id="export-modal-title">Export to Cloud</h2>
         <button class="icon-btn" id="export-modal-close" type="button" aria-label="Close">&times;</button>
       </div>
       <div class="modal-body">
@@ -336,7 +336,7 @@
         <p class="modal-subpath" id="export-subpath"></p>
         <p class="safety-note hidden" id="export-drive-warning"></p>
         <div class="export-matches-box hidden" id="export-matches-box">
-          <div class="export-matches-title">Existing Drive matches found:</div>
+          <div class="export-matches-title" id="export-matches-title">Existing Cloud matches found:</div>
           <ul class="export-matches-list" id="export-matches-list"></ul>
           <div class="export-conflict-radios" id="export-conflict-radios">
             <label class="conflict-radio-label">
@@ -345,13 +345,13 @@
             </label>
             <label class="conflict-radio-label">
               <input type="radio" name="export-conflict-mode" id="export-mode-replace" value="replace" />
-              <span>Replace existing Drive folder</span>
+              <span id="export-mode-replace-label">Replace existing Cloud folder</span>
             </label>
             <label class="conflict-radio-label">
               <input type="radio" name="export-conflict-mode" id="export-mode-link" value="link" />
-              <span>Link existing Drive copy (skip upload)</span>
+              <span id="export-mode-link-label">Link existing Cloud copy (skip upload)</span>
             </label>
-            <select id="export-replace-select" class="sort-select export-replace-select hidden" aria-label="Select existing Drive folder"></select>
+            <select id="export-replace-select" class="sort-select export-replace-select hidden" aria-label="Select existing remote folder"></select>
           </div>
         </div>
 
@@ -359,15 +359,15 @@
         <div class="export-options" id="export-post-options">
           <button class="preset-btn active" data-action="keep_local" type="button">
             Keep Local
-            <span class="preset-desc" id="export-desc-keep-local">Back up to Drive and keep local files untouched</span>
+            <span class="preset-desc" id="export-desc-keep-local">Back up to remote and keep local files untouched</span>
           </button>
           <button class="preset-btn" data-action="keep_rotation" type="button">
             Keep in Rotation with TTL
-            <span class="preset-desc" id="export-desc-keep-rotation">Back up to Drive and auto-expire local copy after TTL</span>
+            <span class="preset-desc" id="export-desc-keep-rotation">Back up to remote and auto-expire local copy after TTL</span>
           </button>
           <button class="preset-btn" data-action="delete_local" type="button">
             Delete Local After Verified Upload
-            <span class="preset-desc" id="export-desc-delete-local">Verify every file size on Drive via lsjson, then remove local copy</span>
+            <span class="preset-desc" id="export-desc-delete-local">Verify every file size on remote via lsjson, then remove local copy</span>
           </button>
         </div>
 

@@ -1,17 +1,32 @@
 import { api } from "./api.js";
-import { $, catalogCardId, formatBytes, formatCountdown, formatDate, localCardId, makeButton, toast } from "./dom.js";
+import {
+  $,
+  catalogCardId,
+  formatBytes,
+  formatCountdown,
+  formatDate,
+  localCardId,
+  makeButton,
+  remoteProviderName,
+  remoteProviderShortName,
+  toast,
+} from "./dom.js";
 import { state, ui } from "./state.js";
 
 export function openTtlModal(target) {
   state.ttlTarget = target;
   state.ttlMode = "30";
   const isAdopt = target.mode === "adopt";
-  $("#ttl-modal-title").textContent = isAdopt ? "Add Existing Local Folder to Rotation" : "Import Title from Drive";
+  const providerFull = remoteProviderName();
+  const providerShort = remoteProviderShortName();
+  $("#ttl-modal-title").textContent = isAdopt
+    ? "Add Existing Local Folder to Rotation"
+    : `Import Title from ${providerFull}`;
   $("#ttl-confirm-btn").textContent = isAdopt ? "Add to Rotation" : "Start Import";
   $("#ttl-subject").textContent = target.item.display_title;
   const sizeHint = target.item.size_bytes > 0 ? ` (${formatBytes(target.item.size_bytes)})` : "";
   $("#ttl-subpath").textContent = isAdopt
-    ? `Local: ${target.localFolderName} ↔ Drive: ${target.item.remote_path}${sizeHint}`
+    ? `Local: ${target.localFolderName} ↔ ${providerShort}: ${target.item.remote_path}${sizeHint}`
     : `${target.item.remote_path}${sizeHint}`;
 
   const defaultDate = new Date(Date.now() + 30 * 86400 * 1000).toISOString().slice(0, 10);
@@ -229,7 +244,7 @@ export function openBulkUnmanageModal(selected) {
   $("#remove-modal-title").textContent = "Unmanage Selected Titles";
   $("#remove-modal-text").textContent = `Stop rotating ${eligible.length} selected title${eligible.length === 1 ? "" : "s"} and keep all local files on disk?`;
   $("#remove-modal-note").textContent =
-    "No local files or Drive copies will be deleted. Selected titles stop auto-expiring and are removed from Jellyfin's Leaving Soon collection.";
+    `No local files or ${remoteProviderName()} copies will be deleted. Selected titles stop auto-expiring and are removed from Jellyfin's Leaving Soon collection.`;
   confirmBtn.textContent = `Unmanage (${eligible.length})`;
   confirmBtn.className = "btn btn-primary";
   $("#remove-modal").classList.remove("hidden");
@@ -241,15 +256,16 @@ export function openRemoveModal(item, mode = "remove") {
   const label = item.metadata_title || item.title;
   const confirmBtn = $("#remove-confirm-btn");
 
+  const providerFull = remoteProviderName();
   if (mode === "unmanage") {
     $("#remove-modal-title").textContent = "Stop Rotating & Unmanage";
     $("#remove-modal-text").textContent = `Stop rotating "${label}" and keep local files on disk? (${item.local_path})`;
     $("#remove-modal-note").textContent =
-      "Local files and the Drive remote copy remain completely untouched. The item stops auto-expiring and is removed from Jellyfin's Leaving Soon collection.";
+      `Local files and the ${providerFull} remote copy remain completely untouched. The item stops auto-expiring and is removed from Jellyfin's Leaving Soon collection.`;
     confirmBtn.textContent = "Unmanage";
     confirmBtn.className = "btn btn-primary";
   } else {
-    const remoteLabel = state.rcloneRemote || "your remote storage";
+    const remoteLabel = state.rcloneRemote || providerFull;
     $("#remove-modal-title").textContent = "Remove Local Copy";
     $("#remove-modal-text").textContent = `Delete "${label}" (${item.local_path}) from local disk now? (Remote copy on ${remoteLabel} remains intact)`;
     $("#remove-modal-note").innerHTML =
@@ -299,7 +315,7 @@ export async function confirmRemove() {
     } else {
       await api(`/api/rotations/${idOrIds}`, { method: "DELETE" });
       closeRemoveModal();
-      toast("Local folder verified on Drive, removed, and Jellyfin refreshed");
+      toast(`Local folder verified on ${remoteProviderName()}, removed, and Jellyfin refreshed`);
     }
     await Promise.all([ui.loadRotations(), ui.loadCatalog(false), ui.loadLocalLibrary(false), ui.loadHealth()]);
   } catch (err) {
@@ -322,6 +338,10 @@ export function openBulkExportModal(selected) {
   state.exportPostAction = "keep_local";
   state.exportTtlMode = "30";
 
+  const providerFull = remoteProviderName();
+  const providerShort = remoteProviderShortName();
+  const exportTitle = $("#export-modal-title");
+  if (exportTitle) exportTitle.textContent = `Export to ${providerFull}`;
   const totalBytes = eligible.reduce((sum, it) => sum + Number(it.size_bytes || 0), 0);
   $("#export-subject").textContent = `Export ${eligible.length} Selected Item${eligible.length === 1 ? "" : "s"}`;
   $("#export-subpath").textContent = `Total size: ${formatBytes(totalBytes)} (${eligible.map((it) => it.folder_name).slice(0, 3).join(", ")}${eligible.length > 3 ? ` +${eligible.length - 3} more` : ""})`;
@@ -329,7 +349,7 @@ export function openBulkExportModal(selected) {
   const warn = $("#export-drive-warning");
   const onDriveCount = eligible.filter((it) => it.drive_status && it.drive_status !== "local_only").length;
   if (onDriveCount > 0) {
-    warn.textContent = `${onDriveCount} selected folder${onDriveCount === 1 ? "" : "s"} already match existing Drive folders; rclone copy will upload only missing or changed files.`;
+    warn.textContent = `${onDriveCount} selected folder${onDriveCount === 1 ? "" : "s"} already match existing ${providerShort} folders; rclone copy will upload only missing or changed files.`;
     warn.classList.remove("hidden");
   } else {
     warn.classList.add("hidden");
@@ -405,27 +425,28 @@ export function updateExportModalModeUI() {
     }
   }
 
+  const providerFull = remoteProviderName();
   const postLabel = $("#export-post-action-label");
   if (postLabel) {
-    postLabel.textContent = isLink ? "After linking existing Drive copy:" : "After verified upload:";
+    postLabel.textContent = isLink ? `After linking existing ${providerFull} copy:` : "After verified upload:";
   }
   const keepLocalDesc = $("#export-desc-keep-local");
   if (keepLocalDesc) {
     keepLocalDesc.textContent = isLink
-      ? "Link existing Drive backup and keep local files untouched"
-      : "Back up to Drive and keep local files untouched";
+      ? `Link existing ${providerFull} backup and keep local files untouched`
+      : `Back up to ${providerFull} and keep local files untouched`;
   }
   const keepRotDesc = $("#export-desc-keep-rotation");
   if (keepRotDesc) {
     keepRotDesc.textContent = isLink
-      ? "Link existing Drive copy and auto-expire local copy after TTL"
-      : "Back up to Drive and auto-expire local copy after TTL";
+      ? `Link existing ${providerFull} copy and auto-expire local copy after TTL`
+      : `Back up to ${providerFull} and auto-expire local copy after TTL`;
   }
   const delDesc = $("#export-desc-delete-local");
   if (delDesc) {
     delDesc.textContent = isLink
-      ? "Verify existing Drive copy via lsjson, then remove local copy"
-      : "Verify every file size on Drive via lsjson, then remove local copy";
+      ? `Verify existing ${providerFull} copy via lsjson, then remove local copy`
+      : `Verify every file size on ${providerFull} via lsjson, then remove local copy`;
   }
 
   const confirmBtn = $("#export-confirm-btn");
@@ -438,6 +459,16 @@ export function openExportModal(item) {
   state.exportTarget = item;
   state.exportPostAction = "keep_local";
   state.exportTtlMode = "30";
+
+  const providerFull = remoteProviderName();
+  const exportTitle = $("#export-modal-title");
+  if (exportTitle) exportTitle.textContent = `Export to ${providerFull}`;
+  const matchesTitle = $("#export-matches-title");
+  if (matchesTitle) matchesTitle.textContent = `Existing ${providerFull} matches found:`;
+  const replaceLabel = $("#export-mode-replace-label");
+  if (replaceLabel) replaceLabel.textContent = `Replace existing ${providerFull} folder`;
+  const linkLabel = $("#export-mode-link-label");
+  if (linkLabel) linkLabel.textContent = `Link existing ${providerFull} copy (skip upload)`;
 
   $("#export-subject").textContent = item.display_title;
   $("#export-subpath").textContent = `${item.local_path} (${formatBytes(item.size_bytes)}) → ${item.target_remote_path}`;
@@ -484,9 +515,9 @@ export function openExportModal(item) {
   const notes = [];
   if (!matches.length) {
     if (item.drive_status === "on_drive_exact") {
-      notes.push(`Already exists on Drive (${item.matched_drive_folders[0]}). rclone copy will upload only missing or changed files.`);
+      notes.push(`Already exists on ${providerFull} (${item.matched_drive_folders[0]}). rclone copy will upload only missing or changed files.`);
     } else if (item.drive_status === "on_drive_similar") {
-      notes.push(`Similar Drive folder found: ${item.matched_drive_folders.join(", ")}. Exporting will upload to ${item.target_remote_path}.`);
+      notes.push(`Similar ${providerFull} folder found: ${item.matched_drive_folders.join(", ")}. Exporting will upload to ${item.target_remote_path}.`);
     }
   }
   if (item.has_partial) {
@@ -563,7 +594,7 @@ export async function confirmExportModal() {
       closeExportModal();
       ui.clearSelection();
       if (queued > 0) {
-        toast(`Queued ${queued} export${queued === 1 ? "" : "s"} to Drive`);
+        toast(`Queued ${queued} export${queued === 1 ? "" : "s"} to ${remoteProviderName()}`);
       }
       if (errors.length) {
         toast(errors[0], "error");
@@ -593,10 +624,11 @@ export async function confirmExportModal() {
       });
       const created = res.item;
       const isLinked = singlePayload.conflict_mode === "link" || (created && created.status === "completed");
+      const providerFull = remoteProviderName();
       toast(
         isLinked
-          ? `Linked "${item.display_title}" to existing Drive copy`
-          : `Started exporting "${item.display_title}" to Drive`
+          ? `Linked "${item.display_title}" to existing ${providerFull} copy`
+          : `Started exporting "${item.display_title}" to ${providerFull}`
       );
       closeExportModal();
 

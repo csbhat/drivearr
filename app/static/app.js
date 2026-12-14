@@ -1,6 +1,6 @@
 import { closeActivityDrawer, loadActivity, openActivityDrawer, renderActivity } from "./js/activity.js";
 import { api } from "./js/api.js";
-import { $, scheduleScrollNavUpdate, toast } from "./js/dom.js";
+import { $, remoteProviderName, scheduleScrollNavUpdate, toast } from "./js/dom.js";
 import { loadCatalog, refreshItemMetadata, renderCatalog } from "./js/drive_tab.js";
 import {
   cancelJob,
@@ -220,7 +220,7 @@ function initEvents() {
         toast(`Metadata refresh failed: ${err.message}`, "error");
       }
     } else {
-      toast("Refreshing Drive catalog...");
+      toast(`Refreshing ${remoteProviderName()} catalog...`);
     }
     await loadCatalog(true);
   });
@@ -285,7 +285,7 @@ function initEvents() {
         toast(`Metadata refresh failed: ${err.message}`, "error");
       }
     } else {
-      toast("Refreshing local library & Drive status...");
+      toast(`Refreshing local library & ${remoteProviderName()} status...`);
     }
     await loadLocalLibrary(true);
   });

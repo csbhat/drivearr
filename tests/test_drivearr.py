@@ -1637,3 +1637,132 @@ def test_stream_endpoints_range_proxy_natural_sort_and_m3u(tmp_path: Path, monke
         test_db.close()
 
 
+def test_get_remote_provider_info_mapping_and_fallback(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+
+    import app.rclone_client as rc_mod
+
+    rclone_conf = tmp_path / "rclone.conf"
+    rclone_conf.write_text(
+        "[gdrive]\ntype = drive\n\n"
+        "[od]\ntype = onedrive\n\n"
+        "[b2remote]\ntype = b2\n\n"
+        "[s3remote]\ntype = s3\n\n"
+        "[mystery]\ntype = custom_unknown\n",
+        encoding="utf-8",
+    )
+
+    s = Settings()
+    monkeypatch.setenv("RCLONE_CONFIG", str(rclone_conf))
+    s.reload_env()
+    monkeypatch.setattr(rc_mod, "settings", s)
+
+    client = RcloneClient()
+    list_calls = 0
+
+    async def fake_run(*args: str, **kwargs) -> tuple[int, str, str]:
+        nonlocal list_calls
+        list_calls += 1
+        if args[:2] == ("listremotes", "--long"):
+            return 0, "env_b2:        b2\n", ""
+        return 1, "", "unexpected command"
+
+    monkeypatch.setattr(client, "_run", fake_run)
+
+    async def _run_checks() -> None:
+        assert await client.get_remote_provider_info("gdrive:Entertainment") == ("Google Drive", "GDrive")
+        assert await client.get_remote_provider_info("od:Media") == ("OneDrive", "OneDrive")
+        assert await client.get_remote_provider_info("b2remote:Bucket") == ("Backblaze B2", "B2")
+        assert await client.get_remote_provider_info("s3remote:Bucket") == ("S3", "S3")
+        assert await client.get_remote_provider_info("mystery:Folder") == ("Cloud", "Cloud")
+        assert await client.get_remote_provider_info("") == ("Cloud", "Cloud")
+        assert await client.get_remote_provider_info("no_colon") == ("Cloud", "Cloud")
+        assert list_calls == 0
+
+        # Fallback to `rclone listremotes --long` when not present in rclone.conf, and verify caching
+        assert await client.get_remote_provider_info("env_b2:Media") == ("Backblaze B2", "B2")
+        assert await client.get_remote_provider_info("env_b2:Other") == ("Backblaze B2", "B2")
+        assert list_calls == 1
+
+        # Cache invalidation clears cached provider lookup
+        await client.invalidate_cache()
+        assert await client.get_remote_provider_info("env_b2:Media") == ("Backblaze B2", "B2")
+        assert list_calls == 2
+
+    asyncio.run(_run_checks())
+
+
+def test_health_and_settings_expose_remote_provider(tmp_path: Path, monkeypatch) -> None:
+    cfg_dir = tmp_path / "config"
+    media_dir = tmp_path / "media"
+    (media_dir / "movies").mkdir(parents=True)
+    (media_dir / "tv").mkdir(parents=True)
+    rclone_dir = cfg_dir / "rclone"
+    rclone_dir.mkdir(parents=True)
+    (rclone_dir / "rclone.conf").write_text(
+        "[gdrive]\ntype = drive\n\n[my_b2]\ntype = b2\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+    monkeypatch.setenv("RCLONE_CONFIG", str(rclone_dir / "rclone.conf"))
+    monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
+    monkeypatch.setenv("RCLONE_REMOTE", "")
+    monkeypatch.setenv("ADMIN_PASSWORD", "")
+
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    import app.main as main_mod
+
+    main_mod.settings.reload_env()
+    test_db = Database(cfg_dir / "drivearr.db")
+    monkeypatch.setattr(main_mod, "scheduler", AsyncIOScheduler(timezone="UTC"))
+    main_mod.settings.bind_db(test_db)
+    main_mod.db = test_db
+    main_mod.jellyfin_client.db = test_db
+    main_mod.rclone_client.db = test_db
+    main_mod.poster_service.db = test_db
+    main_mod.rotator.db = test_db
+
+    async def fake_run(cmd: str, *args: str, **kwargs) -> tuple[int, str, str]:
+        if cmd == "listremotes":
+            return 0, "gdrive:\nmy_b2:\n", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(main_mod.rclone_client, "_run", fake_run)
+
+    try:
+        with TestClient(main_mod.app) as client:
+            h0 = client.get("/api/health").json()
+            assert h0["remote_provider"] == "Cloud"
+            assert h0["remote_provider_short"] == "Cloud"
+
+            s0 = client.get("/api/settings").json()
+            assert s0["remote_provider"] == "Cloud"
+            assert s0["remote_provider_short"] == "Cloud"
+
+            assert client.post("/api/settings", json={"rclone_remote": "gdrive:Entertainment"}).status_code == 200
+            h1 = client.get("/api/health").json()
+            assert h1["remote_provider"] == "Google Drive"
+            assert h1["remote_provider_short"] == "GDrive"
+
+            s1 = client.get("/api/settings").json()
+            assert s1["remote_provider"] == "Google Drive"
+            assert s1["remote_provider_short"] == "GDrive"
+
+            assert client.post("/api/settings", json={"rclone_remote": "my_b2:Media"}).status_code == 200
+            h2 = client.get("/api/health").json()
+            assert h2["remote_provider"] == "Backblaze B2"
+            assert h2["remote_provider_short"] == "B2"
+
+            s2 = client.get("/api/settings").json()
+            assert s2["remote_provider"] == "Backblaze B2"
+            assert s2["remote_provider_short"] == "B2"
+    finally:
+        main_mod.settings.bind_db(None)
+        test_db.close()
+
+
+

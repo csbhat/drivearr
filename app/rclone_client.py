@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import configparser
 import inspect
 import json
 import os
@@ -40,6 +41,21 @@ POSTER_FILENAMES_PRIORITY = (
 )
 _LSD_LINE_RE = re.compile(r"^\s*-?\d+\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+-?\d+\s+(.+?)\s*$")
 _RCLONE_LOG_PREFIX_RE = re.compile(r"^\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}\s+(?:ERROR|NOTICE|CRITICAL|WARNING)\s*:\s*")
+
+RCLONE_PROVIDER_MAP: dict[str, tuple[str, str]] = {
+    "drive": ("Google Drive", "GDrive"),
+    "onedrive": ("OneDrive", "OneDrive"),
+    "s3": ("S3", "S3"),
+    "b2": ("Backblaze B2", "B2"),
+    "dropbox": ("Dropbox", "Dropbox"),
+    "box": ("Box", "Box"),
+    "pcloud": ("pCloud", "pCloud"),
+    "mega": ("MEGA", "MEGA"),
+    "sftp": ("SFTP", "SFTP"),
+    "smb": ("SMB", "SMB"),
+    "webdav": ("WebDAV", "WebDAV"),
+}
+DEFAULT_REMOTE_PROVIDER: tuple[str, str] = ("Cloud", "Cloud")
 
 
 def is_ignored_filename(name: str) -> bool:
@@ -245,6 +261,7 @@ class RcloneClient:
     def __init__(self, db: Database | None = None) -> None:
         self.db = db
         self._catalog_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._provider_cache: dict[tuple[str, str], tuple[str, str]] = {}
         self._cache_lock = asyncio.Lock()
         self._job_sem: asyncio.Semaphore | None = None
         self._active_procs: dict[str, asyncio.subprocess.Process] = {}
@@ -262,6 +279,55 @@ class RcloneClient:
                 self._job_sem = asyncio.Semaphore(limit)
                 self._job_sem_limit = limit
         return self._job_sem
+
+    @staticmethod
+    def map_backend_type(backend_type: str | None) -> tuple[str, str]:
+        """Map an rclone backend type string to (full_name, short_name)."""
+        key = (backend_type or "").strip().lower()
+        return RCLONE_PROVIDER_MAP.get(key, DEFAULT_REMOTE_PROVIDER)
+
+    async def get_remote_provider_info(self, remote_spec: str | None = None) -> tuple[str, str]:
+        """Detect the configured rclone backend type and return (full_name, short_name)."""
+        spec = (remote_spec if remote_spec is not None else settings.rclone_remote).strip()
+        if not spec or ":" not in spec:
+            return DEFAULT_REMOTE_PROVIDER
+        remote_name = spec.split(":", 1)[0].strip()
+        if not remote_name:
+            return DEFAULT_REMOTE_PROVIDER
+
+        cfg_path = settings.rclone_config_path
+        cache_key = (str(cfg_path), remote_name)
+        async with self._cache_lock:
+            cached = self._provider_cache.get(cache_key)
+            if cached is not None:
+                return cached
+
+        backend_type = ""
+        if cfg_path.is_file():
+            try:
+                parser = configparser.RawConfigParser()
+                parser.read(cfg_path, encoding="utf-8")
+                if parser.has_section(remote_name):
+                    backend_type = parser.get(remote_name, "type", fallback="").strip().lower()
+            except (configparser.Error, OSError):
+                backend_type = ""
+
+        if not backend_type:
+            try:
+                rc, stdout, _ = await self._run("listremotes", "--long", timeout=10.0)
+                if rc == 0:
+                    for line in stdout.splitlines():
+                        parts = line.strip().split()
+                        if len(parts) >= 2 and parts[0].rstrip(":") == remote_name:
+                            backend_type = parts[1].strip().lower()
+                            break
+            except Exception:
+                backend_type = ""
+
+        provider_pair = self.map_backend_type(backend_type)
+        async with self._cache_lock:
+            self._provider_cache[cache_key] = provider_pair
+        return provider_pair
 
     async def list_remotes(self) -> dict[str, Any]:
         """List configured rclone remote names from the mounted rclone.conf."""
@@ -496,6 +562,7 @@ class RcloneClient:
                 self._catalog_cache.pop(media_type, None)
             else:
                 self._catalog_cache.clear()
+                self._provider_cache.clear()
 
     async def patch_cached_rename(
         self,

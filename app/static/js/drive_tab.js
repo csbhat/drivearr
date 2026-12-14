@@ -17,6 +17,8 @@ import {
   makeBadge,
   makeButton,
   makeLinkButton,
+  remoteProviderName,
+  remoteProviderShortName,
   scheduleScrollNavUpdate,
   setEmptyState,
   sortItems,
@@ -27,7 +29,7 @@ import { state, ui } from "./state.js";
 export async function loadCatalog(forceRefresh = false) {
   const list = $("#catalog-list");
   if (!state.catalogItems.length || forceRefresh) {
-    setEmptyState(list, "Loading Drive catalog...");
+    setEmptyState(list, `Loading ${remoteProviderName()} catalog...`);
   }
   try {
     const params = new URLSearchParams({
@@ -119,9 +121,9 @@ export function renderCatalog() {
         titleRow.appendChild(makeBadge("Empty (0 B)", "badge-warn"));
       }
       if (item.duplicate_count > 1) {
-        const dupBadge = makeBadge(`${item.duplicate_count} copies on Drive`, "badge-warn");
+        const dupBadge = makeBadge(`${item.duplicate_count} copies on ${remoteProviderShortName()}`, "badge-warn");
         if (item.duplicate_siblings && item.duplicate_siblings.length) {
-          dupBadge.title = `Other copies on Drive: ${item.duplicate_siblings
+          dupBadge.title = `Other copies on ${remoteProviderName()}: ${item.duplicate_siblings
             .map((s) => `${s.folder_name} (${formatBytes(s.size_bytes)}, ${s.file_count} files)`)
             .join("; ")}`;
         }
@@ -220,12 +222,13 @@ export function renderCatalog() {
     actions.dataset.role = "catalog-actions";
 
     const hasVideo = Boolean(item.has_video || Number(item.video_count || 0) > 0);
+    const providerFull = remoteProviderName();
     const buildOverflow = ({ includeStream = false, extraEntries = [] } = {}) => {
       const entries = [...extraEntries];
       if (includeStream && hasVideo) {
         entries.push({
           label: "Stream",
-          title: `Stream "${item.folder_name}" directly from Drive`,
+          title: `Stream "${item.folder_name}" directly from ${providerFull}`,
           onClick: (_ev, triggerBtn) => openStreamPopover(item, triggerBtn),
         });
       }
@@ -237,14 +240,14 @@ export function renderCatalog() {
         },
         {
           label: "Rename",
-          title: `Rename "${item.folder_name}" on Google Drive`,
+          title: `Rename "${item.folder_name}" on ${providerFull}`,
           onClick: () => renameCatalogFolder(item, null),
         },
         { type: "divider" },
         {
           label: "Delete",
           danger: true,
-          title: `Permanently delete "${item.folder_name}" from Google Drive`,
+          title: `Permanently delete "${item.folder_name}" from ${providerFull}`,
           onClick: () => deleteCatalogFolder(item, null),
         }
       );
@@ -294,8 +297,8 @@ export function renderCatalog() {
             includeStream: true,
             extraEntries: [
               {
-                label: "Import from Drive",
-                title: `Import "${item.folder_name}" from Google Drive`,
+                label: `Import from ${providerFull}`,
+                title: `Import "${item.folder_name}" from ${providerFull}`,
                 onClick: () => ui.openTtlModal({ mode: "import", item }),
               },
             ],
@@ -322,7 +325,7 @@ export function renderCatalog() {
           e.stopPropagation();
           openStreamPopover(item, streamBtn);
         });
-        streamBtn.title = `Stream "${item.folder_name}" directly from Drive`;
+        streamBtn.title = `Stream "${item.folder_name}" directly from ${providerFull}`;
         actions.appendChild(streamBtn);
       }
       actions.appendChild(buildOverflow({ includeStream: false }));
@@ -641,7 +644,8 @@ export function renderCatalogPreservingScroll() {
 }
 
 export async function renameCatalogFolder(item, btn = null) {
-  const input = window.prompt("Rename folder on Google Drive:", item.folder_name);
+  const providerFull = remoteProviderName();
+  const input = window.prompt(`Rename folder on ${providerFull}:`, item.folder_name);
   if (input === null) return;
   const newName = input.trim();
   if (!newName || newName === item.folder_name) return;
@@ -695,7 +699,7 @@ export async function renameCatalogFolder(item, btn = null) {
       updatedItem ? updatedItem.quality_tag : item.quality_tag
     );
     renderCatalogPreservingScroll();
-    toast(`Renamed Drive folder to "${newName}"`);
+    toast(`Renamed ${providerFull} folder to "${newName}"`);
     ui.loadRotations();
     ui.loadActivity();
   } catch (err) {
@@ -703,15 +707,16 @@ export async function renameCatalogFolder(item, btn = null) {
       btn.disabled = false;
       btn.textContent = origText;
     }
-    toast(err.message || "Failed to rename Drive folder", "error");
+    toast(err.message || `Failed to rename ${providerFull} folder`, "error");
   }
 }
 
 export async function deleteCatalogFolder(item, btn = null) {
+  const providerFull = remoteProviderName();
   const sizeText = item.size_bytes > 0 ? formatBytes(item.size_bytes) : "0 B";
   const fileCount = Number(item.file_count || 0);
   const confirmed = window.confirm(
-    `Permanently delete '${item.folder_name}' (${sizeText}, ${fileCount} files) from Google Drive? This cannot be undone.`
+    `Permanently delete '${item.folder_name}' (${sizeText}, ${fileCount} files) from ${providerFull}? This cannot be undone.`
   );
   if (!confirmed) return;
 
@@ -738,14 +743,14 @@ export async function deleteCatalogFolder(item, btn = null) {
     syncLocalMatchesForCatalogChange(item.media_type, item.folder_name, null);
     renderCatalogPreservingScroll();
 
-    toast(`Deleted '${item.folder_name}' from Google Drive`);
+    toast(`Deleted '${item.folder_name}' from ${providerFull}`);
     ui.loadActivity();
   } catch (err) {
     if (btn) {
       btn.disabled = false;
       btn.textContent = origText;
     }
-    toast(err.message || "Failed to delete Drive folder", "error");
+    toast(err.message || `Failed to delete ${providerFull} folder`, "error");
   }
 }
 
