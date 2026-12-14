@@ -34,7 +34,17 @@ class JellyfinClient:
 
     @property
     def base_url(self) -> str:
-        return settings.jellyfin_url
+        return settings.jellyfin_url.strip().rstrip("/")
+
+    @staticmethod
+    def _join_url(base_url: str, path: str) -> str:
+        clean_base = base_url.strip().rstrip("/")
+        clean_path = path.lstrip("/")
+        return f"{clean_base}/{clean_path}" if clean_path else clean_base
+
+    def _url(self, path: str, base_url: str | None = None) -> str:
+        base = base_url if base_url is not None else self.base_url
+        return self._join_url(base, path)
 
     def get_api_key(self) -> str:
         db_key = self.db.get_setting("jellyfin_api_key", "").strip()
@@ -75,8 +85,8 @@ class JellyfinClient:
             result["error"] = "Jellyfin URL not configured"
             return result
         try:
-            async with httpx.AsyncClient(base_url=target_url, timeout=8.0) as client:
-                pub = await client.get("/System/Info/Public")
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                pub = await client.get(self._url("/System/Info/Public", target_url))
                 if pub.status_code < 400:
                     result["reachable"] = True
                     data = pub.json()
@@ -90,7 +100,7 @@ class JellyfinClient:
                     "Authorization": f'MediaBrowser Token="{api_key}"',
                     "Accept": "application/json",
                 }
-                auth_resp = await client.get("/System/Info", headers=headers)
+                auth_resp = await client.get(self._url("/System/Info", target_url), headers=headers)
                 if auth_resp.status_code == 200:
                     result["authenticated"] = True
                     data = auth_resp.json()
@@ -107,8 +117,8 @@ class JellyfinClient:
         if not self.is_configured():
             return False
         try:
-            async with httpx.AsyncClient(base_url=self.base_url, timeout=15.0) as client:
-                resp = await client.post("/Library/Refresh", headers=self._headers())
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(self._url("/Library/Refresh"), headers=self._headers())
                 resp.raise_for_status()
             return True
         except Exception as exc:
@@ -123,7 +133,7 @@ class JellyfinClient:
         if self._user_id:
             return self._user_id
         try:
-            resp = await client.get("/Users", headers=self._headers())
+            resp = await client.get(self._url("/Users"), headers=self._headers())
             resp.raise_for_status()
             users = resp.json()
             if isinstance(users, list) and users:
@@ -148,7 +158,7 @@ class JellyfinClient:
         user_id = await self._get_admin_user_id(client)
         endpoint = f"/Users/{user_id}/Items" if user_id else "/Items"
         resp = await client.get(
-            endpoint,
+            self._url(endpoint),
             headers=self._headers(),
             params=params,
         )
@@ -165,7 +175,7 @@ class JellyfinClient:
             if not force_refresh and self._index_cache and (now - self._index_cache[0]) < 60.0:
                 return self._index_cache[1]
             try:
-                async with httpx.AsyncClient(base_url=self.base_url, timeout=15.0) as client:
+                async with httpx.AsyncClient(timeout=15.0) as client:
                     items = await self._fetch_library_items(client)
                 self._index_cache = (time.monotonic(), items)
                 return items
@@ -222,9 +232,9 @@ class JellyfinClient:
         if not self.is_configured() or not item_id:
             return None
         try:
-            async with httpx.AsyncClient(base_url=self.base_url, timeout=15.0) as client:
+            async with httpx.AsyncClient(timeout=15.0) as client:
                 resp = await client.get(
-                    f"/Items/{item_id}/Images/Primary",
+                    self._url(f"/Items/{item_id}/Images/Primary"),
                     headers=self._headers(),
                     params={"maxWidth": str(max_width)},
                 )
@@ -249,7 +259,7 @@ class JellyfinClient:
 
     async def find_leaving_soon_collection(self, client: httpx.AsyncClient, name: str) -> dict[str, Any] | None:
         resp = await client.get(
-            "/Items",
+            self._url("/Items"),
             headers=self._headers(),
             params={
                 "Recursive": "true",
@@ -281,7 +291,7 @@ class JellyfinClient:
             }
 
         try:
-            async with httpx.AsyncClient(base_url=self.base_url, timeout=20.0) as client:
+            async with httpx.AsyncClient(timeout=20.0) as client:
                 all_items = await self._fetch_library_items(client)
                 matched_paths: dict[str, str] = {}
                 desired_ids: set[str] = set()
@@ -299,7 +309,7 @@ class JellyfinClient:
                 if collection_id is None:
                     if desired_ids:
                         resp = await client.post(
-                            "/Collections",
+                            self._url("/Collections"),
                             headers=self._headers(),
                             params={
                                 "Name": collection_name,
@@ -319,7 +329,7 @@ class JellyfinClient:
                         member_params["Recursive"] = "true"
                         member_params["IncludeItemTypes"] = "Movie,Series"
                     members_resp = await client.get(
-                        "/Items",
+                        self._url("/Items"),
                         headers=self._headers(),
                         params=member_params,
                     )
@@ -331,7 +341,7 @@ class JellyfinClient:
 
                     if to_add:
                         add_resp = await client.post(
-                            f"/Collections/{collection_id}/Items",
+                            self._url(f"/Collections/{collection_id}/Items"),
                             headers=self._headers(),
                             params={"Ids": ",".join(to_add)},
                         )
@@ -340,7 +350,7 @@ class JellyfinClient:
 
                     if to_remove:
                         del_resp = await client.delete(
-                            f"/Collections/{collection_id}/Items",
+                            self._url(f"/Collections/{collection_id}/Items"),
                             headers=self._headers(),
                             params={"Ids": ",".join(to_remove)},
                         )

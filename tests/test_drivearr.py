@@ -1765,4 +1765,162 @@ def test_health_and_settings_expose_remote_provider(tmp_path: Path, monkeypatch)
         test_db.close()
 
 
+def test_jellyfin_url_subpath_and_public_url_variants(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+
+    import httpx
+
+    import app.jellyfin_client as jf_mod
+    import app.main as main_mod
+    from app.jellyfin_client import JellyfinClient
+
+    cfg_dir = tmp_path / "config"
+    media_dir = tmp_path / "media"
+    (media_dir / "movies").mkdir(parents=True)
+    (media_dir / "tv").mkdir(parents=True)
+    cfg_dir.mkdir(parents=True)
+
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+    monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
+    monkeypatch.setenv("JELLYFIN_API_KEY", "test-jf-key")
+    monkeypatch.setenv("ADMIN_PASSWORD", "")
+
+    real_async_client = httpx.AsyncClient
+    cases = [
+        ("http://192.168.1.35:8096", "http://192.168.1.35:8096", ""),
+        ("https://media.chitt.uk/", "https://media.chitt.uk", ""),
+        ("https://example.com/jellyfin/", "https://example.com/jellyfin", "/jellyfin"),
+    ]
+
+    for raw_url, expected_base, expected_prefix in cases:
+        recorded_requests: list[tuple[str, str]] = []
+
+        def make_handler(prefix: str):
+            def handler(request: httpx.Request) -> httpx.Response:
+                recorded_requests.append((request.method, str(request.url)))
+                path = request.url.path
+                if path == f"{prefix}/System/Info/Public":
+                    return httpx.Response(200, json={"Id": "srv-1", "ServerName": "Jellyfin", "Version": "10.9"})
+                if path == f"{prefix}/System/Info":
+                    return httpx.Response(200, json={"Id": "srv-1", "ServerName": "Jellyfin", "Version": "10.9"})
+                if path == f"{prefix}/Users":
+                    return httpx.Response(200, json=[{"Id": "u-admin", "Policy": {"IsAdministrator": True}}])
+                if path == f"{prefix}/Users/u-admin/Items":
+                    return httpx.Response(
+                        200,
+                        json={"Items": [{"Id": "item-1", "Path": "/media/movies/Inception (2010)/Inception.mkv"}]},
+                    )
+                if path == f"{prefix}/Items":
+                    return httpx.Response(200, json={"Items": []})
+                if path == f"{prefix}/Collections":
+                    return httpx.Response(200, json={"Id": "col-1"})
+                if path == f"{prefix}/Library/Refresh":
+                    return httpx.Response(204)
+                if path == f"{prefix}/Items/item-1/Images/Primary":
+                    return httpx.Response(200, content=b"jpegbytes", headers={"content-type": "image/jpeg"})
+                return httpx.Response(404, json={"error": f"unexpected path {path}"})
+
+            return handler
+
+        transport = httpx.MockTransport(make_handler(expected_prefix))
+
+        class _MockAsyncClient:
+            def __init__(self, *args, **kwargs):
+                kwargs["transport"] = transport
+                self._inner = real_async_client(*args, **kwargs)
+
+            async def __aenter__(self):
+                return await self._inner.__aenter__()
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return await self._inner.__aexit__(exc_type, exc, tb)
+
+        monkeypatch.setenv("JELLYFIN_URL", raw_url)
+        monkeypatch.setenv("JELLYFIN_PUBLIC_URL", raw_url)
+        main_mod.settings.reload_env()
+        test_db = Database(cfg_dir / f"drivearr-{expected_prefix.strip('/') or 'root'}.db")
+        main_mod.settings.bind_db(test_db)
+        monkeypatch.setattr(jf_mod, "settings", main_mod.settings)
+        monkeypatch.setattr(jf_mod.httpx, "AsyncClient", _MockAsyncClient)
+
+        try:
+            assert main_mod.settings.jellyfin_url == expected_base
+            assert main_mod.settings.jellyfin_public_url == expected_base
+
+            jf = JellyfinClient(test_db)
+            assert jf.base_url == expected_base
+
+            async def _exercise() -> None:
+                status = await jf.test_connection()
+                assert status["authenticated"] is True
+                assert status["url"] == expected_base
+
+                items = await jf.get_library_index(force_refresh=True)
+                assert len(items) == 1 and items[0]["Id"] == "item-1"
+
+                assert await jf.refresh_library() is True
+                img = await jf.fetch_primary_image("item-1")
+                assert img == (b"jpegbytes", "image/jpeg")
+
+                sync_res = await jf.sync_leaving_soon("Leaving Soon", ["/media/movies/Inception (2010)"])
+                assert sync_res["synced"] is True
+                assert sync_res["added"] == 1
+
+            asyncio.run(_exercise())
+
+            assert any(u.startswith(f"{expected_base}/System/Info/Public") for _, u in recorded_requests)
+            assert any(u.startswith(f"{expected_base}/System/Info") for _, u in recorded_requests)
+            assert any(u.startswith(f"{expected_base}/Users/u-admin/Items") for _, u in recorded_requests)
+            assert any(u == f"{expected_base}/Library/Refresh" for _, u in recorded_requests)
+            assert any(u.startswith(f"{expected_base}/Items/item-1/Images/Primary") for _, u in recorded_requests)
+            assert any(u.startswith(f"{expected_base}/Collections") for _, u in recorded_requests)
+        finally:
+            main_mod.settings.bind_db(None)
+            test_db.close()
+
+    # Settings validation & persistence for LAN, root, and subpath JELLYFIN_URL / JELLYFIN_PUBLIC_URL
+    monkeypatch.setenv("JELLYFIN_URL", "")
+    monkeypatch.setenv("JELLYFIN_PUBLIC_URL", "")
+    main_mod.settings.reload_env()
+    settings_db = Database(cfg_dir / "settings-urls.db")
+    main_mod.settings.bind_db(settings_db)
+    main_mod.db = settings_db
+    main_mod.jellyfin_client.db = settings_db
+    main_mod.rclone_client.db = settings_db
+    main_mod.poster_service.db = settings_db
+    main_mod.rotator.db = settings_db
+
+    async def fake_jf_test(*args, **kwargs):
+        return {"url": main_mod.settings.jellyfin_url, "configured": True, "reachable": True, "authenticated": True}
+
+    monkeypatch.setattr(main_mod.jellyfin_client, "test_connection", fake_jf_test)
+
+    try:
+        from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+        monkeypatch.setattr(main_mod, "scheduler", AsyncIOScheduler(timezone="UTC"))
+        with TestClient(main_mod.app) as client:
+            for invalid in ("https://", "ftp://example.com", "example.com/jellyfin"):
+                assert client.post("/api/settings", json={"jellyfin_url": invalid}).status_code == 400
+                assert client.post("/api/settings", json={"jellyfin_public_url": invalid}).status_code == 400
+
+            for raw_url, expected_base, _ in cases:
+                res = client.post(
+                    "/api/settings",
+                    json={"jellyfin_url": raw_url, "jellyfin_public_url": raw_url},
+                )
+                assert res.status_code == 200
+                s_get = client.get("/api/settings").json()
+                assert s_get["jellyfin_url"] == expected_base
+                assert s_get["jellyfin_public_url"] == expected_base
+                h_get = client.get("/api/health").json()
+                assert h_get["jellyfin_public_url"] == expected_base
+    finally:
+        main_mod.settings.bind_db(None)
+        settings_db.close()
+
+
+
 

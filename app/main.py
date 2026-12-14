@@ -12,6 +12,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -322,8 +323,14 @@ def _validate_http_url(raw: str, field_name: str, *, strip_trailing_slash: bool 
     cleaned = raw.strip()
     if strip_trailing_slash:
         cleaned = cleaned.rstrip("/")
-    if cleaned and not (cleaned.startswith("http://") or cleaned.startswith("https://")):
-        raise HTTPException(status_code=400, detail=f"{field_name} must start with http:// or https://")
+    if not cleaned:
+        return ""
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{field_name} must be a valid http:// or https:// URL",
+        )
     return cleaned
 
 
