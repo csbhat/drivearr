@@ -337,11 +337,20 @@ export function openBulkExportModal(selected) {
   state.exportTarget = { bulk: true, items: eligible };
   state.exportPostAction = "keep_local";
   state.exportTtlMode = "30";
+  state.exportReplaceMode = "separate";
 
+  const providerFull = remoteProviderName();
   const providerShort = remoteProviderShortName();
   const totalBytes = eligible.reduce((sum, it) => sum + Number(it.size_bytes || 0), 0);
-  $("#export-subject").textContent = `Export ${eligible.length} Selected Item${eligible.length === 1 ? "" : "s"}`;
-  $("#export-subpath").textContent = `Total size: ${formatBytes(totalBytes)} (${eligible.map((it) => it.folder_name).slice(0, 3).join(", ")}${eligible.length > 3 ? ` +${eligible.length - 3} more` : ""})`;
+  const titleEl = $("#export-modal-title");
+  if (titleEl) {
+    titleEl.textContent = `Export ${eligible.length} Selected Item${eligible.length === 1 ? "" : "s"}`;
+  }
+  const subEl = $("#export-modal-subtitle");
+  if (subEl) {
+    subEl.textContent = `Export to ${providerFull} · ${formatBytes(totalBytes)}`;
+    subEl.title = eligible.map((it) => it.folder_name).join(", ");
+  }
 
   const warn = $("#export-drive-warning");
   const onDriveCount = eligible.filter((it) => it.drive_status && it.drive_status !== "local_only").length;
@@ -353,9 +362,13 @@ export function openBulkExportModal(selected) {
   }
   const matchesBox = $("#export-matches-box");
   if (matchesBox) matchesBox.classList.add("hidden");
-  state.exportReplaceMode = "separate";
+  const disclosure = $("#export-advanced-disclosure");
+  if (disclosure) {
+    disclosure.open = false;
+    disclosure.classList.add("hidden");
+  }
 
-  document.querySelectorAll("#export-ttl-presets .preset-btn").forEach((b) => {
+  document.querySelectorAll("#export-ttl-presets .ttl-chip").forEach((b) => {
     b.classList.toggle("active", b.dataset.mode === "30");
   });
   const defaultDate = new Date(Date.now() + 30 * 86400 * 1000).toISOString().slice(0, 10);
@@ -396,6 +409,35 @@ export function resolveMatchedRemotePath(item, folderName) {
   return idx >= 0 ? `${base.slice(0, idx + 1)}${folderName}` : base;
 }
 
+const RELEASE_SPEC_PATTERNS = [
+  { re: /\b(?:blu-?ray|bdrip|brrip)\b/i, label: "BluRay" },
+  { re: /\bremux\b/i, label: "Remux" },
+  { re: /\bweb-?dl\b/i, label: "WEB-DL" },
+  { re: /\bwebrip\b/i, label: "WEBRip" },
+  { re: /\bhdtv\b/i, label: "HDTV" },
+  { re: /\b(?:x265|h\.?265|hevc)\b/i, label: "x265" },
+  { re: /\b(?:x264|h\.?264)\b/i, label: "x264" },
+  { re: /\bav1\b/i, label: "AV1" },
+  { re: /\b10bit\b/i, label: "10bit" },
+];
+
+export function formatComparisonSpecs(sizeBytes, qualityTag, folderName, count = 0, countWord = "files") {
+  const bits = [formatBytes(sizeBytes || 0)];
+  if (qualityTag) bits.push(String(qualityTag));
+  const seenLower = new Set(bits.map((b) => b.toLowerCase()));
+  const folder = String(folderName || "");
+  for (const { re, label } of RELEASE_SPEC_PATTERNS) {
+    if (re.test(folder) && !seenLower.has(label.toLowerCase())) {
+      bits.push(label);
+      seenLower.add(label.toLowerCase());
+    }
+  }
+  if (count > 1) {
+    bits.push(`${count} ${countWord}`);
+  }
+  return bits.join(" · ");
+}
+
 export function renderExportComparison(item) {
   const grid = $("#export-compare-grid");
   if (!grid) return;
@@ -410,40 +452,43 @@ export function renderExportComparison(item) {
   const remoteMatch = matches.find((m) => m.folder_name === selectedFolder) || matches[0];
   const providerShort = remoteProviderShortName();
 
-  const buildCol = (heading, folderName, metaBits) => {
+  const buildCol = (heading, specsText, tooltipText) => {
     const col = document.createElement("div");
     col.className = "export-compare-col";
+    if (tooltipText) col.title = tooltipText;
 
     const label = document.createElement("div");
     label.className = "export-compare-label";
     label.textContent = heading;
 
-    const folder = document.createElement("div");
-    folder.className = "export-compare-folder";
-    folder.textContent = folderName;
-    folder.title = folderName;
-
     const meta = document.createElement("div");
     meta.className = "export-compare-meta";
-    meta.textContent = metaBits.filter(Boolean).join(" · ");
+    meta.textContent = specsText;
 
     col.appendChild(label);
-    col.appendChild(folder);
     col.appendChild(meta);
     return col;
   };
 
-  const localBits = [formatBytes(item.size_bytes || 0)];
-  if (item.video_count) localBits.push(`${item.video_count} video${item.video_count === 1 ? "" : "s"}`);
-  if (item.quality_tag) localBits.push(item.quality_tag);
-
-  const remoteBits = [formatBytes(remoteMatch.size_bytes || 0)];
-  remoteBits.push(`${remoteMatch.file_count || 0} file${remoteMatch.file_count === 1 ? "" : "s"}`);
-  if (remoteMatch.quality_tag) remoteBits.push(remoteMatch.quality_tag);
+  const targetRemote = resolveMatchedRemotePath(item, remoteMatch.folder_name || item.folder_name);
+  const localSpecs = formatComparisonSpecs(
+    item.size_bytes,
+    item.quality_tag,
+    item.folder_name,
+    Number(item.video_count || 0),
+    "videos"
+  );
+  const remoteSpecs = formatComparisonSpecs(
+    remoteMatch.size_bytes,
+    remoteMatch.quality_tag,
+    remoteMatch.folder_name,
+    Number(remoteMatch.file_count || 0),
+    "files"
+  );
 
   grid.replaceChildren(
-    buildCol("Local", item.folder_name, localBits),
-    buildCol(`Remote (${providerShort})`, remoteMatch.folder_name, remoteBits)
+    buildCol("Local", localSpecs, `${item.folder_name}\n${item.local_path || ""}`),
+    buildCol(`Remote (${providerShort})`, remoteSpecs, `${remoteMatch.folder_name}\n${targetRemote || ""}`)
   );
   grid.classList.remove("hidden");
 }
@@ -516,8 +561,10 @@ export function updateExportModalModeUI() {
   const item = state.exportTarget;
   const isSingle = Boolean(item && !item.bulk);
   const matches = isSingle && Array.isArray(item.drive_matches) ? item.drive_matches : [];
-  const mode = matches.length > 0 ? state.exportReplaceMode : "separate";
-  const isLink = mode === "link";
+  const hasMatches = matches.length > 0;
+  const mode = hasMatches ? state.exportReplaceMode : "separate";
+  const isLink = hasMatches && mode === "link";
+  const providerFull = remoteProviderName();
 
   const replaceSelect = $("#export-replace-select");
   if (replaceSelect) {
@@ -526,57 +573,50 @@ export function updateExportModalModeUI() {
 
   if (isSingle) {
     renderExportComparison(item);
-    if (isLink) {
+    const subEl = $("#export-modal-subtitle");
+    if (subEl) {
+      subEl.textContent = hasMatches ? `Backed up on ${providerFull}` : `Export to ${providerFull}`;
       const targetFolder = getSelectedExportMatchFolder(item) || item.folder_name;
       const targetRemote = resolveMatchedRemotePath(item, targetFolder);
-      $("#export-subpath").textContent = `${item.local_path} ↔ ${targetRemote}`;
-    } else {
-      $("#export-subpath").textContent = `${item.local_path} → ${item.target_remote_path}`;
+      subEl.title = isLink
+        ? `${item.local_path} ↔ ${targetRemote}`
+        : `${item.local_path} → ${item.target_remote_path}`;
     }
   }
 
-  const providerFull = remoteProviderName();
-  const modalTitle = $("#export-modal-title");
-  if (modalTitle) {
-    modalTitle.textContent = isLink ? "Manage Backed Up Copy" : `Export to ${providerFull}`;
-  }
+  const linkSection = $("#export-link-section");
+  const uploadSection = $("#export-upload-section");
+  const disclosure = $("#export-advanced-disclosure");
 
-  const keepLocalBtn = $("#export-opt-keep-local");
-  if (keepLocalBtn) {
-    keepLocalBtn.classList.toggle("hidden", isLink);
-  }
+  if (linkSection) linkSection.classList.toggle("hidden", !isLink);
+  if (uploadSection) uploadSection.classList.toggle("hidden", isLink);
+  if (disclosure) disclosure.classList.toggle("hidden", !hasMatches);
+
   if (isLink && state.exportPostAction === "keep_local") {
     state.exportPostAction = "keep_rotation";
   }
 
-  document.querySelectorAll("#export-post-options .preset-btn").forEach((b) => {
+  document.querySelectorAll("#export-link-segmented .segmented-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.action === state.exportPostAction);
   });
+  document.querySelectorAll("#export-post-options .segmented-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.action === state.exportPostAction);
+  });
+
+  const removeHint = $("#export-remove-hint");
+  if (removeHint) {
+    removeHint.classList.toggle("hidden", !(isLink && state.exportPostAction === "delete_local"));
+  }
+
   $("#export-ttl-section").classList.toggle("hidden", state.exportPostAction !== "keep_rotation");
+  $("#export-custom-date-row").classList.toggle(
+    "hidden",
+    state.exportPostAction !== "keep_rotation" || state.exportTtlMode !== "custom"
+  );
 
   const postLabel = $("#export-post-action-label");
   if (postLabel) {
-    postLabel.textContent = isLink ? "Local copy action:" : "After verified upload:";
-  }
-  const keepLocalDesc = $("#export-desc-keep-local");
-  if (keepLocalDesc) {
-    keepLocalDesc.textContent = `Back up to ${providerFull} and keep local files untouched`;
-  }
-  const keepRotDesc = $("#export-desc-keep-rotation");
-  if (keepRotDesc) {
-    keepRotDesc.textContent = isLink
-      ? `Link to existing ${providerFull} copy and auto-expire local files after TTL`
-      : `Back up to ${providerFull} and auto-expire local copy after TTL`;
-  }
-  const delTitle = $("#export-title-delete-local");
-  if (delTitle) {
-    delTitle.textContent = isLink ? "Remove Local Copy Now" : "Delete Local After Verified Upload";
-  }
-  const delDesc = $("#export-desc-delete-local");
-  if (delDesc) {
-    delDesc.textContent = isLink
-      ? `Verify every file size on ${providerFull} via lsjson, then delete local copy to free disk space`
-      : `Verify every file size on ${providerFull} via lsjson, then remove local copy`;
+    postLabel.textContent = "After verified upload:";
   }
 
   const confirmBtn = $("#export-confirm-btn");
@@ -604,34 +644,25 @@ export function openExportModal(item, options = {}) {
   state.exportTtlMode = "30";
 
   const providerFull = remoteProviderName();
-  const matchesTitle = $("#export-matches-title");
-  if (matchesTitle) matchesTitle.textContent = `Existing ${providerFull} matches (${(item.drive_matches || []).length}):`;
+  const titleEl = $("#export-modal-title");
+  if (titleEl) {
+    const yr = item.production_year ? ` (${item.production_year})` : "";
+    titleEl.textContent = `${item.display_title}${yr}`;
+  }
+
   const replaceLabel = $("#export-mode-replace-label");
   if (replaceLabel) replaceLabel.textContent = `Replace existing ${providerFull} folder`;
-  const linkLabel = $("#export-mode-link-label");
-  if (linkLabel) linkLabel.textContent = `Link existing ${providerFull} copy (skip upload)`;
-
-  $("#export-subject").textContent = item.display_title;
-  $("#export-subpath").textContent = `${item.local_path} → ${item.target_remote_path}`;
 
   const matches = Array.isArray(item.drive_matches) ? item.drive_matches : [];
   const matchesBox = $("#export-matches-box");
-  const matchesList = $("#export-matches-list");
   const replaceSelect = $("#export-replace-select");
   const sepRadio = $("#export-mode-separate");
   const repRadio = $("#export-mode-replace");
-  const linkRadio = $("#export-mode-link");
+  const disclosure = $("#export-advanced-disclosure");
 
-  if (matches.length > 0 && matchesBox && matchesList && replaceSelect && sepRadio && repRadio) {
-    matchesList.innerHTML = "";
+  if (matches.length > 0 && matchesBox && replaceSelect && sepRadio && repRadio) {
     replaceSelect.innerHTML = "";
     for (const m of matches) {
-      const li = document.createElement("li");
-      const bits = [formatBytes(m.size_bytes || 0), `${m.file_count || 0} files`];
-      if (m.quality_tag) bits.push(m.quality_tag);
-      li.textContent = `${m.folder_name} (${bits.join(" · ")})`;
-      matchesList.appendChild(li);
-
       const opt = document.createElement("option");
       opt.value = m.folder_name;
       opt.textContent = m.quality_tag ? `${m.folder_name} (${m.quality_tag})` : m.folder_name;
@@ -648,15 +679,15 @@ export function openExportModal(item, options = {}) {
 
     sepRadio.checked = state.exportReplaceMode === "separate";
     repRadio.checked = state.exportReplaceMode === "replace";
-    if (linkRadio) linkRadio.checked = state.exportReplaceMode === "link";
-    const multiMatch = matches.length > 1;
-    if (matchesTitle) matchesTitle.classList.toggle("hidden", !multiMatch);
-    matchesList.classList.toggle("hidden", !multiMatch);
-    replaceSelect.classList.toggle("hidden", !multiMatch);
+    if (disclosure) {
+      disclosure.open = initialMode !== "link";
+    }
+    replaceSelect.classList.toggle("hidden", matches.length <= 1);
     matchesBox.classList.remove("hidden");
   } else if (matchesBox) {
     state.exportReplaceMode = "separate";
     state.exportPostAction = "keep_local";
+    if (disclosure) disclosure.open = false;
     matchesBox.classList.add("hidden");
   }
 
@@ -679,7 +710,7 @@ export function openExportModal(item, options = {}) {
     warn.classList.add("hidden");
   }
 
-  document.querySelectorAll("#export-ttl-presets .preset-btn").forEach((b) => {
+  document.querySelectorAll("#export-ttl-presets .ttl-chip").forEach((b) => {
     b.classList.toggle("active", b.dataset.mode === "30");
   });
   const defaultDate = new Date(Date.now() + 30 * 86400 * 1000).toISOString().slice(0, 10);

@@ -38,17 +38,8 @@ export function applyRemoteProviderLabels() {
   const renameOpt = document.querySelector('#activity-type-filter option[value="rename"]');
   if (renameOpt) renameOpt.textContent = `${short} Rename`;
 
-  const exportTitle = $("#export-modal-title");
-  if (exportTitle) exportTitle.textContent = `Export to ${full}`;
-
-  const exportMatchesTitle = $("#export-matches-title");
-  if (exportMatchesTitle) exportMatchesTitle.textContent = `Existing ${full} matches found:`;
-
   const exportReplaceLabel = $("#export-mode-replace-label");
   if (exportReplaceLabel) exportReplaceLabel.textContent = `Replace existing ${full} folder`;
-
-  const exportLinkLabel = $("#export-mode-link-label");
-  if (exportLinkLabel) exportLinkLabel.textContent = `Link existing ${full} copy (skip upload)`;
 }
 
 export function formatBytes(bytes) {

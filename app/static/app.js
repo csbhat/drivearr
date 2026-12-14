@@ -320,27 +320,53 @@ function initEvents() {
     await loadLocalLibrary(true);
   });
 
-  $("#export-post-options").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-action]");
-    if (!btn) return;
-    state.exportPostAction = btn.dataset.action;
-    updateExportModalModeUI();
-  });
+  const wireSegmentedExportActions = (sel) => {
+    const el = $(sel);
+    if (!el) return;
+    el.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-action]");
+      if (!btn) return;
+      state.exportPostAction = btn.dataset.action;
+      updateExportModalModeUI();
+    });
+  };
+  wireSegmentedExportActions("#export-link-segmented");
+  wireSegmentedExportActions("#export-post-options");
 
   $("#export-ttl-presets").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-mode]");
     if (!btn) return;
     state.exportTtlMode = btn.dataset.mode;
-    document.querySelectorAll("#export-ttl-presets .preset-btn").forEach((b) =>
+    document.querySelectorAll("#export-ttl-presets .ttl-chip").forEach((b) =>
       b.classList.toggle("active", b === btn)
     );
     $("#export-custom-date-row").classList.toggle("hidden", state.exportTtlMode !== "custom");
   });
 
+  const exportDisclosure = $("#export-advanced-disclosure");
+  if (exportDisclosure) {
+    exportDisclosure.addEventListener("toggle", () => {
+      if (!state.exportTarget || state.exportTarget.bulk) return;
+      if (exportDisclosure.open === (state.exportReplaceMode !== "link")) return;
+      if (exportDisclosure.open) {
+        state.exportReplaceMode = "replace";
+        const repRadio = $("#export-mode-replace");
+        if (repRadio) repRadio.checked = true;
+        if (state.exportPostAction === "delete_local" || state.exportPostAction === "keep_rotation") {
+          state.exportPostAction = "keep_local";
+        }
+      } else {
+        state.exportReplaceMode = "link";
+        state.exportPostAction = "keep_rotation";
+      }
+      updateExportModalModeUI();
+    });
+  }
+
   $("#export-modal-close").addEventListener("click", closeExportModal);
   $("#export-cancel-btn").addEventListener("click", closeExportModal);
   $("#export-confirm-btn").addEventListener("click", confirmExportModal);
-  ["export-mode-separate", "export-mode-replace", "export-mode-link"].forEach((id) => {
+  ["export-mode-separate", "export-mode-replace"].forEach((id) => {
     const radio = $(`#${id}`);
     if (radio) {
       radio.addEventListener("change", (e) => {
