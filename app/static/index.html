@@ -556,7 +556,17 @@
           <div class="settings-card">
             <div class="settings-card-title">rclone Remote Storage</div>
             <p class="settings-hint" id="settings-rclone-status"></p>
+            <div class="settings-onboard-hint hidden" id="settings-rclone-missing-hint">
+              <span>Create <code>rclone.conf</code> on your host before connecting:</span>
+              <div class="settings-cmd-row">
+                <code class="settings-cmd-code" id="settings-rclone-cmd">docker run --rm -it -v ./config/rclone:/config/rclone rclone/rclone:1.76.0 config</code>
+                <button class="btn btn-secondary btn-sm" id="settings-copy-rclone-cmd-btn" type="button">Copy</button>
+              </div>
+            </div>
             <div class="remote-chip-row hidden" id="settings-remote-chips"></div>
+            <p class="settings-onboard-prompt hidden" id="settings-rclone-select-prompt">
+              Click a detected remote above, then click <strong>Test / List Folders</strong> to pick your root folder.
+            </p>
             <label class="field-label" for="settings-rclone-remote">rclone Remote Root (parent containing Movies/ &amp; Shows/)</label>
             <div class="settings-input-row">
               <input type="text" id="settings-rclone-remote" class="text-input" placeholder="e.g. remote:Media" autocomplete="off" />

@@ -169,7 +169,7 @@ class Settings:
         self._env_leaving_soon_collection: str = os.getenv("LEAVING_SOON_COLLECTION", "Leaving Soon").strip() or "Leaving Soon"
         self._env_leaving_soon_days: int = _env_int("LEAVING_SOON_DAYS", 14)
         self._env_watched_auto_shorten_days: int = _env_int("WATCHED_AUTO_SHORTEN_DAYS", 0)
-        self._env_min_free_disk_gib: float = _env_float("MIN_FREE_DISK_GIB", 100.0)
+        self._env_min_free_disk_gib: float = _env_float("MIN_FREE_DISK_GIB", 20.0)
         self._env_auto_evict_on_low_disk: bool = os.getenv("AUTO_EVICT_ON_LOW_DISK", "false").strip().lower() == "true"
         self._env_expiry_check_interval_minutes: int = max(1, _env_int("EXPIRY_CHECK_INTERVAL_MINUTES", 60))
         self._env_max_concurrent_jobs: int = max(1, _env_int("MAX_CONCURRENT_JOBS", 2))

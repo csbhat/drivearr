@@ -23,12 +23,29 @@ if ! getent passwd "$PUID" >/dev/null 2>&1; then
   useradd -m -d "$CONFIG_DIR" -u "$PUID" -g "$GROUP_NAME" -s /bin/sh drivearr
 fi
 
-mkdir -p "$CONFIG_DIR" "$CONFIG_DIR/posters" "$CONFIG_DIR/rclone"
-chown -R "$PUID:$PGID" "$CONFIG_DIR" /app
+for dir_path in "$CONFIG_DIR" "$CONFIG_DIR/posters" "$CONFIG_DIR/rclone"; do
+  if [ ! -d "$dir_path" ]; then
+    if ! mkdir -p "$dir_path" 2>/dev/null; then
+      echo "entrypoint: warning: unable to create $dir_path (read-only mount?)" >&2
+    fi
+  fi
+done
+
+if ! chown -R "$PUID:$PGID" "$CONFIG_DIR" >/dev/null 2>&1; then
+  echo "entrypoint: warning: some paths under $CONFIG_DIR are read-only; skipping chown on read-only mounts" >&2
+  find "$CONFIG_DIR" -exec chown "$PUID:$PGID" {} + >/dev/null 2>&1 || true
+fi
+
+if ! chown -R "$PUID:$PGID" /app >/dev/null 2>&1; then
+  echo "entrypoint: warning: unable to chown some paths under /app" >&2
+fi
 
 if [ ! -d "$LOCAL_LIBRARY_ROOT" ]; then
-  mkdir -p "$LOCAL_LIBRARY_ROOT"
-  chown "$PUID:$PGID" "$LOCAL_LIBRARY_ROOT"
+  if mkdir -p "$LOCAL_LIBRARY_ROOT" 2>/dev/null; then
+    chown "$PUID:$PGID" "$LOCAL_LIBRARY_ROOT" >/dev/null 2>&1 || true
+  else
+    echo "entrypoint: warning: unable to create $LOCAL_LIBRARY_ROOT" >&2
+  fi
 fi
 
 export HOME="$CONFIG_DIR"

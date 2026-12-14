@@ -1922,5 +1922,63 @@ def test_jellyfin_url_subpath_and_public_url_variants(tmp_path: Path, monkeypatc
         settings_db.close()
 
 
+def test_settings_neutral_defaults_and_precedence(tmp_path: Path, monkeypatch) -> None:
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+
+    for var in (
+        "MIN_FREE_DISK_GIB",
+        "RCLONE_REMOTE",
+        "JELLYFIN_URL",
+        "JELLYFIN_PUBLIC_URL",
+        "JELLYFIN_LIBRARY_ROOT",
+        "LOCAL_LIBRARY_ROOT",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    s = Settings()
+    assert s.min_free_disk_gib == 20.0
+    assert s.rclone_remote == ""
+    assert s.jellyfin_url == ""
+    assert s.jellyfin_public_url == ""
+    assert s.jellyfin_library_root == "/media"
+    assert s.local_library_root == Path("/media")
+
+    # Explicit env vars override neutral defaults
+    monkeypatch.setenv("MIN_FREE_DISK_GIB", "75")
+    monkeypatch.setenv("RCLONE_REMOTE", "gdrive:Entertainment")
+    monkeypatch.setenv("JELLYFIN_URL", "http://jellyfin-12:8096/")
+    monkeypatch.setenv("JELLYFIN_LIBRARY_ROOT", "/data/library/")
+    s.reload_env()
+    assert s.min_free_disk_gib == 75.0
+    assert s.rclone_remote == "gdrive:Entertainment"
+    assert s.jellyfin_url == "http://jellyfin-12:8096"
+    assert s.jellyfin_library_root == "/data/library"
+
+    # Explicit persisted DB settings take precedence over env vars and defaults
+    db = Database(cfg_dir / "drivearr.db")
+    try:
+        db.set_settings(
+            {
+                "min_free_disk_gib": "150",
+                "rclone_remote": "od:Media",
+                "jellyfin_url": "https://media.example.com/",
+                "jellyfin_library_root": "/mnt/jf/",
+            }
+        )
+        s.bind_db(db)
+        assert s.min_free_disk_gib == 150.0
+        assert s.rclone_remote == "od:Media"
+        assert s.jellyfin_url == "https://media.example.com"
+        assert s.jellyfin_library_root == "/mnt/jf"
+    finally:
+        s.bind_db(None)
+        db.close()
+
+
+
 
 

@@ -1,6 +1,6 @@
 import { closeActivityDrawer, loadActivity, openActivityDrawer, renderActivity } from "./js/activity.js";
 import { api } from "./js/api.js";
-import { $, remoteProviderName, scheduleScrollNavUpdate, toast } from "./js/dom.js";
+import { $, copyTextToClipboard, remoteProviderName, scheduleScrollNavUpdate, toast } from "./js/dom.js";
 import { loadCatalog, refreshItemMetadata, renderCatalog } from "./js/drive_tab.js";
 import {
   cancelJob,
@@ -44,6 +44,7 @@ import {
   recordRemoteSubpath,
   saveSettings,
   switchSettingsTab,
+  syncRcloneOnboardingHints,
   syncRemoteChipsActive,
   testJellyfinFromSettings,
   testNotificationFromSettings,
@@ -487,11 +488,21 @@ function initEvents() {
   });
   const testRcloneBtn = $("#settings-test-rclone-btn");
   if (testRcloneBtn) testRcloneBtn.addEventListener("click", testRcloneFromSettings);
+  const copyRcloneCmdBtn = $("#settings-copy-rclone-cmd-btn");
+  if (copyRcloneCmdBtn) {
+    copyRcloneCmdBtn.addEventListener("click", async () => {
+      const cmdText = ($("#settings-rclone-cmd")?.textContent || "").trim();
+      if (!cmdText) return;
+      const ok = await copyTextToClipboard(cmdText);
+      toast(ok ? "Copied rclone setup command" : "Clipboard copy failed", ok ? "ok" : "error");
+    });
+  }
   const rcloneInput = $("#settings-rclone-remote");
   if (rcloneInput) {
     rcloneInput.addEventListener("input", (e) => {
       recordRemoteSubpath(e.target.value);
       syncRemoteChipsActive(e.target.value);
+      syncRcloneOnboardingHints(e.target.value);
     });
   }
   const testJfBtn = $("#settings-test-jf-btn");

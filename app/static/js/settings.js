@@ -177,6 +177,25 @@ export function initRemoteSubpathsFromSettings(data) {
   return merged;
 }
 
+let settingsRcloneState = { configExists: false, remotes: [] };
+
+export function syncRcloneOnboardingHints(rawValue = "") {
+  const missingHint = $("#settings-rclone-missing-hint");
+  const selectPrompt = $("#settings-rclone-select-prompt");
+  const hasRemotes = Array.isArray(settingsRcloneState.remotes) && settingsRcloneState.remotes.length > 0;
+  const hasRemoteValue = Boolean(String(rawValue || "").trim());
+
+  if (missingHint) {
+    missingHint.classList.toggle("hidden", Boolean(settingsRcloneState.configExists));
+  }
+  if (selectPrompt) {
+    selectPrompt.classList.toggle(
+      "hidden",
+      !settingsRcloneState.configExists || !hasRemotes || hasRemoteValue
+    );
+  }
+}
+
 export function syncRemoteChipsActive(rawValue) {
   const row = $("#settings-remote-chips");
   if (!row) return;
@@ -218,6 +237,7 @@ export function renderRemoteChips(remotes) {
         const savedSubpath = map[r] || "";
         input.value = savedSubpath ? `${r}${savedSubpath}` : r;
         syncRemoteChipsActive(input.value);
+        syncRcloneOnboardingHints(input.value);
         clearRcloneFoldersResult();
         input.focus();
       }
@@ -236,10 +256,15 @@ export async function openSettingsModal(initialTab = "connections") {
       ? `rclone config found at ${data.rclone_config_path}`
       : `rclone.conf not found at ${data.rclone_config_path} — mount your /config volume and add rclone.conf`;
     $("#settings-rclone-status").textContent = rcloneMsg;
+    settingsRcloneState = {
+      configExists: Boolean(data.rclone_config_exists),
+      remotes: Array.isArray(data.rclone_remotes) ? data.rclone_remotes : [],
+    };
     initRemoteSubpathsFromSettings(data);
     renderRemoteChips(data.rclone_remotes || []);
     $("#settings-rclone-remote").value = data.rclone_remote || "";
     syncRemoteChipsActive(data.rclone_remote || "");
+    syncRcloneOnboardingHints(data.rclone_remote || "");
     clearRcloneFoldersResult();
     $("#settings-local-root-note").textContent = `Local container mount root: ${data.local_library_root || "/media"}`;
 
@@ -261,7 +286,7 @@ export async function openSettingsModal(initialTab = "connections") {
     $("#settings-leaving-collection").value = data.leaving_soon_collection || "Leaving Soon";
     $("#settings-leaving-days").value = data.leaving_soon_days ?? 14;
     $("#settings-watched-shorten").value = data.watched_auto_shorten_days ?? 0;
-    $("#settings-min-free-gib").value = data.min_free_disk_gib ?? 100;
+    $("#settings-min-free-gib").value = data.min_free_disk_gib ?? 20;
     $("#settings-auto-evict").checked = Boolean(data.auto_evict_on_low_disk);
     $("#settings-expiry-interval").value = data.expiry_check_interval_minutes ?? 60;
     $("#settings-max-jobs").value = data.max_concurrent_jobs ?? 2;
