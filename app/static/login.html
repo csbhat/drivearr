@@ -4,6 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Sign In &middot; Drivearr</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("drivearr_theme");
+        document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
+      } catch (e) {
+        document.documentElement.dataset.theme = "dark";
+      }
+    })();
+  </script>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=1" />
   <link rel="stylesheet" href="/static/styles.css?v=1" />
 </head>

@@ -49,7 +49,7 @@ import {
   testNotificationFromSettings,
   testRcloneFromSettings,
 } from "./js/settings.js";
-import { SORT_STORAGE_KEYS, VIEW_STORAGE_KEYS, savePref, saveSort, state, ui } from "./js/state.js";
+import { SORT_STORAGE_KEYS, THEME_STORAGE_KEY, VIEW_STORAGE_KEYS, loadSavedPref, savePref, saveSort, state, ui } from "./js/state.js";
 
 Object.assign(ui, {
   cancelJob,
@@ -76,7 +76,36 @@ Object.assign(ui, {
   updateLocalSummaryBar,
 });
 
+function initThemeToggle() {
+  const btn = $("#theme-toggle-btn");
+  const syncThemeUi = (theme) => {
+    const resolved = theme === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = resolved;
+    if (btn) {
+      const label = resolved === "light" ? "Switch to dark mode" : "Switch to light mode";
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+    }
+  };
+
+  const initial =
+    document.documentElement.dataset.theme === "light" ||
+    loadSavedPref(THEME_STORAGE_KEY, ["dark", "light"], "dark") === "light"
+      ? "light"
+      : "dark";
+  syncThemeUi(initial);
+
+  if (btn) {
+    btn.addEventListener("click", () => {
+      const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+      savePref(THEME_STORAGE_KEY, next);
+      syncThemeUi(next);
+    });
+  }
+}
+
 function initEvents() {
+  initThemeToggle();
   document.querySelectorAll(".tab").forEach((el) => {
     el.addEventListener("click", () => switchTab(el.dataset.tab));
   });

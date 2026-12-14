@@ -31,6 +31,8 @@ export const VIEW_STORAGE_KEYS = {
   localThumbs: "drivearr_thumbs_local",
 };
 
+export const THEME_STORAGE_KEY = "drivearr_theme";
+
 export const state = {
   activeTab: "local",
   rcloneRemote: "",
