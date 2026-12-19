@@ -4,6 +4,18 @@ import { state, ui } from "./state.js";
 
 const RCLONE_SUBPATHS_KEY = "drivearr_rclone_subpaths";
 
+export function parseJellyfinPublicUrl(rawUrl) {
+  const trimmed = String(rawUrl || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return { url: trimmed, host: parsed.host || parsed.hostname };
+  } catch (_) {
+    return null;
+  }
+}
+
 export async function loadHealth() {
   try {
     const data = await api("/api/health?deep=true");
@@ -36,26 +48,35 @@ export async function loadHealth() {
     diskPill.title = diskTitleParts.filter(Boolean).join(" · ");
     $("#disk-bar-fill").style.width = `${pct}%`;
 
+    state.jellyfinPublicUrl = data.jellyfin_public_url || "";
+    state.jellyfinServerId = (data.jellyfin && data.jellyfin.server_id) || "";
+    state.jellyfinConnected = Boolean(data.jellyfin && data.jellyfin.authenticated);
+    const jfPublicInfo = parseJellyfinPublicUrl(state.jellyfinPublicUrl);
+
     const jfPill = $("#jellyfin-pill");
     const warning = $("#jellyfin-warning");
     jfPill.classList.remove("ok", "warn");
-    if (data.jellyfin.authenticated) {
+    if (state.jellyfinConnected) {
       jfPill.classList.add("ok");
       const serverName = String(data.jellyfin.server_name || "").trim();
       $("#jellyfin-label").textContent =
         !serverName || serverName.toLowerCase() === "jellyfin"
           ? "Jellyfin"
           : `Jellyfin (${serverName})`;
-      jfPill.title = `Connected to ${serverName || "Jellyfin"} — Configure Jellyfin`;
+      jfPill.title = jfPublicInfo
+        ? `Jellyfin connected · Open ${jfPublicInfo.host}`
+        : "Jellyfin connected · Configure public URL";
       warning.classList.add("hidden");
     } else if (data.jellyfin.authenticated === null && data.jellyfin.configured) {
       $("#jellyfin-label").textContent = "Jellyfin";
-      jfPill.title = "Jellyfin configured — Configure Jellyfin";
+      jfPill.title = "Jellyfin disconnected · Click to configure";
       warning.classList.add("hidden");
     } else {
       jfPill.classList.add("warn");
       $("#jellyfin-label").textContent = data.jellyfin.configured ? "Jellyfin Auth Error" : "Jellyfin Setup";
-      jfPill.title = "Configure Jellyfin API key";
+      jfPill.title = data.jellyfin.configured
+        ? "Jellyfin disconnected · Click to configure"
+        : "Jellyfin not configured · Click to set up";
       warning.classList.remove("hidden");
     }
 
@@ -64,8 +85,6 @@ export async function loadHealth() {
     state.remoteProvider = data.remote_provider || "Cloud";
     state.remoteProviderShort = data.remote_provider_short || "Cloud";
     state.rcloneConfigured = Boolean(data.rclone_configured);
-    state.jellyfinPublicUrl = data.jellyfin_public_url || "";
-    state.jellyfinServerId = (data.jellyfin && data.jellyfin.server_id) || "";
     applyRemoteProviderLabels();
     if (ui.syncCatalogPrefs && prevRemote !== state.rcloneRemote) {
       ui.syncCatalogPrefs();
@@ -270,6 +289,16 @@ export async function openSettingsModal(initialTab = "connections") {
     syncRemoteChipsActive(data.rclone_remote || "");
     syncRcloneOnboardingHints(data.rclone_remote || "");
     clearRcloneFoldersResult();
+    const drawer = $("#rclone-config-drawer");
+    if (drawer) {
+      drawer.open = !data.rclone_config_exists;
+    }
+    const saveStatus = $("#rclone-cfg-save-status");
+    if (saveStatus) {
+      saveStatus.textContent = "";
+      saveStatus.className = "settings-hint rclone-cfg-feedback hidden";
+    }
+    refreshRcloneConfigDrawer();
     $("#settings-local-root-note").textContent = `Local container mount root: ${data.local_library_root || "/media"}`;
 
     $("#settings-jf-status").textContent = data.jellyfin_status.authenticated
@@ -510,5 +539,159 @@ export async function saveSettings() {
   } finally {
     btn.disabled = false;
     btn.textContent = "Save Settings";
+  }
+}
+
+export async function refreshRcloneConfigDrawer() {
+  const statusLine = $("#rclone-cfg-status-line");
+  try {
+    const data = await api("/api/settings/rclone-config/status");
+    const remotes = Array.isArray(data.remotes) ? data.remotes : [];
+    const existsLabel = data.exists ? "Exists" : "Missing";
+    const writableLabel = data.writable ? "Writable" : "Read-only";
+    const remotesLabel = remotes.length ? remotes.join(", ") : "none detected";
+    if (statusLine) {
+      statusLine.textContent = `${existsLabel} · ${data.path} · ${writableLabel} · Remotes: ${remotesLabel}`;
+    }
+
+    const rcloneStatus = $("#settings-rclone-status");
+    if (rcloneStatus) {
+      rcloneStatus.textContent = data.exists
+        ? `rclone config found at ${data.path}`
+        : `rclone.conf not found at ${data.path} — upload/paste one below or mount your /config volume`;
+    }
+    settingsRcloneState = {
+      configExists: Boolean(data.exists),
+      remotes,
+    };
+    renderRemoteChips(remotes);
+    const currentRemote = ($("#settings-rclone-remote")?.value || "").trim();
+    syncRemoteChipsActive(currentRemote);
+    syncRcloneOnboardingHints(currentRemote);
+
+    const providerSelect = $("#rclone-oauth-provider");
+    if (providerSelect && Array.isArray(data.oauth_providers) && data.oauth_providers.length) {
+      const prev = providerSelect.value;
+      providerSelect.replaceChildren();
+      for (const item of data.oauth_providers) {
+        const id = typeof item === "string" ? item : item.id;
+        const label = typeof item === "string" ? item : `${item.label} (${item.id})`;
+        if (!id) continue;
+        const opt = document.createElement("option");
+        opt.value = id;
+        opt.textContent = label;
+        providerSelect.appendChild(opt);
+      }
+      if (prev && Array.from(providerSelect.options).some((o) => o.value === prev)) {
+        providerSelect.value = prev;
+      }
+    }
+    return data;
+  } catch (err) {
+    if (statusLine) {
+      statusLine.textContent = `Failed to load rclone.conf status: ${err.message}`;
+    }
+    return null;
+  }
+}
+
+export async function saveRcloneConfigText(rawContent = null) {
+  const textarea = $("#rclone-cfg-textarea");
+  const backupCheckbox = $("#rclone-cfg-backup");
+  const saveBtn = $("#rclone-cfg-save-btn");
+  const statusEl = $("#rclone-cfg-save-status");
+  const content = rawContent !== null ? String(rawContent) : String(textarea?.value || "");
+  const backup = backupCheckbox ? Boolean(backupCheckbox.checked) : true;
+
+  const showFeedback = (msg, kind) => {
+    if (!statusEl) return;
+    statusEl.textContent = msg;
+    statusEl.className = `settings-hint rclone-cfg-feedback ${kind}`;
+  };
+
+  if (!content.trim()) {
+    showFeedback("Paste rclone.conf content or choose a .conf file first.", "error");
+    toast("rclone.conf content is empty", "error");
+    return null;
+  }
+
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
+  }
+  try {
+    const res = await api("/api/settings/rclone-config/upload", {
+      method: "POST",
+      body: JSON.stringify({ content, backup }),
+    });
+    const remotes = Array.isArray(res.remotes) ? res.remotes : [];
+    const backupNote = res.backup_path ? " (backup saved)" : "";
+    const msg = `Saved ${res.path}${backupNote} — ${remotes.length} remote(s) detected.`;
+    showFeedback(msg, "ok");
+    toast(msg);
+    if (textarea) textarea.value = "";
+    const fileInput = $("#rclone-cfg-file");
+    if (fileInput) fileInput.value = "";
+    await refreshRcloneConfigDrawer();
+    await loadHealth();
+    return res;
+  } catch (err) {
+    showFeedback(err.message, "error");
+    toast(err.message, "error");
+    return null;
+  } finally {
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save / Upload";
+    }
+  }
+}
+
+export async function getRcloneOAuthCommand(providerOverride = null) {
+  const select = $("#rclone-oauth-provider");
+  const genBtn = $("#rclone-oauth-gen-btn");
+  const resultBox = $("#rclone-oauth-result");
+  const cmdEl = $("#rclone-oauth-cmd");
+  const instructionsEl = $("#rclone-oauth-instructions");
+  const provider = String(providerOverride || select?.value || "").trim().toLowerCase();
+
+  if (!provider) {
+    toast("Select an OAuth provider first", "error");
+    return null;
+  }
+
+  if (genBtn) {
+    genBtn.disabled = true;
+    genBtn.textContent = "Generating...";
+  }
+  try {
+    const res = await api("/api/settings/rclone-config/oauth/authorize-cmd", {
+      method: "POST",
+      body: JSON.stringify({ provider }),
+    });
+    if (cmdEl) cmdEl.textContent = res.command || "";
+    if (instructionsEl) {
+      instructionsEl.replaceChildren();
+      const steps = Array.isArray(res.instructions)
+        ? res.instructions
+        : res.instructions
+          ? [String(res.instructions)]
+          : [];
+      for (const step of steps) {
+        const li = document.createElement("li");
+        li.textContent = step;
+        instructionsEl.appendChild(li);
+      }
+    }
+    if (resultBox) resultBox.classList.remove("hidden");
+    return res;
+  } catch (err) {
+    toast(err.message, "error");
+    return null;
+  } finally {
+    if (genBtn) {
+      genBtn.disabled = false;
+      genBtn.textContent = "Generate authorize command";
+    }
   }
 }

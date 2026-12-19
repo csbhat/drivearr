@@ -72,6 +72,7 @@ export const state = {
   rcloneConfigured: false,
   jellyfinPublicUrl: "",
   jellyfinServerId: "",
+  jellyfinConnected: false,
   catalogType: "all",
   catalogStatus: "all",
   catalogQuery: "",

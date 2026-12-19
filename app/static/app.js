@@ -37,11 +37,15 @@ import {
   updateExportModalModeUI,
 } from "./js/modals.js";
 import {
+  getRcloneOAuthCommand,
   loadAuthStatus,
   loadBwLimit,
   loadHealth,
   openSettingsModal,
+  parseJellyfinPublicUrl,
   recordRemoteSubpath,
+  refreshRcloneConfigDrawer,
+  saveRcloneConfigText,
   saveSettings,
   switchSettingsTab,
   syncRcloneOnboardingHints,
@@ -647,8 +651,18 @@ function initEvents() {
   }
 
   const settingsBtn = $("#settings-btn");
-  if (settingsBtn) settingsBtn.addEventListener("click", () => openSettingsModal("connections"));
-  $("#jellyfin-pill").addEventListener("click", () => openSettingsModal("connections"));
+  if (settingsBtn) settingsBtn.addEventListener("click", () => openSettingsModal("storage"));
+  const jfPill = $("#jellyfin-pill");
+  if (jfPill) {
+    jfPill.addEventListener("click", () => {
+      const publicInfo = state.jellyfinConnected ? parseJellyfinPublicUrl(state.jellyfinPublicUrl) : null;
+      if (publicInfo) {
+        window.open(publicInfo.url, "_blank", "noopener,noreferrer");
+      } else {
+        openSettingsModal("connections");
+      }
+    });
+  }
   $("#banner-config-btn").addEventListener("click", () => openSettingsModal("connections"));
   const bannerDismissBtn = $("#banner-dismiss-btn");
   if (bannerDismissBtn) {
@@ -682,6 +696,51 @@ function initEvents() {
       recordRemoteSubpath(e.target.value);
       syncRemoteChipsActive(e.target.value);
       syncRcloneOnboardingHints(e.target.value);
+    });
+  }
+  const rcloneCfgDrawer = $("#rclone-config-drawer");
+  if (rcloneCfgDrawer) {
+    rcloneCfgDrawer.addEventListener("toggle", () => {
+      if (rcloneCfgDrawer.open) {
+        refreshRcloneConfigDrawer();
+      }
+    });
+  }
+  const rcloneCfgFile = $("#rclone-cfg-file");
+  if (rcloneCfgFile) {
+    rcloneCfgFile.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (file.size > 256 * 1024) {
+        toast("Selected file exceeds 256 KB limit", "error");
+        e.target.value = "";
+        return;
+      }
+      try {
+        const text = await file.text();
+        const ta = $("#rclone-cfg-textarea");
+        if (ta) ta.value = text;
+        toast(`Loaded ${file.name} — review and click Save / Upload`);
+      } catch (err) {
+        toast(`Failed to read file: ${err.message}`, "error");
+      }
+    });
+  }
+  const rcloneCfgSaveBtn = $("#rclone-cfg-save-btn");
+  if (rcloneCfgSaveBtn) {
+    rcloneCfgSaveBtn.addEventListener("click", () => saveRcloneConfigText());
+  }
+  const rcloneOAuthGenBtn = $("#rclone-oauth-gen-btn");
+  if (rcloneOAuthGenBtn) {
+    rcloneOAuthGenBtn.addEventListener("click", () => getRcloneOAuthCommand());
+  }
+  const rcloneOAuthCopyBtn = $("#rclone-oauth-copy-btn");
+  if (rcloneOAuthCopyBtn) {
+    rcloneOAuthCopyBtn.addEventListener("click", async () => {
+      const cmdText = ($("#rclone-oauth-cmd")?.textContent || "").trim();
+      if (!cmdText) return;
+      const ok = await copyTextToClipboard(cmdText);
+      toast(ok ? "Copied rclone authorize command" : "Clipboard copy failed", ok ? "ok" : "error");
     });
   }
   const testJfBtn = $("#settings-test-jf-btn");
