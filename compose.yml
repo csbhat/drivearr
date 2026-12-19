@@ -1,12 +1,11 @@
 services:
   drivearr:
-    image: ${DRIVEARR_IMAGE:-ghcr.io/OWNER/drivearr:latest}
-    build: .
+    image: ${DRIVEARR_IMAGE:-ghcr.io/csbhat/drivearr:latest}
     container_name: drivearr
     environment:
       - PUID=1000
       - PGID=1000
-      - TZ=${TZ:-UTC}
+      - TZ=${TZ:-Asia/Kolkata}
       - JELLYFIN_URL=${JELLYFIN_URL:-http://jellyfin:8096}
       - JELLYFIN_LIBRARY_ROOT=${JELLYFIN_LIBRARY_ROOT:-/media}
       - RCLONE_REMOTE=${RCLONE_REMOTE:-}
@@ -22,5 +21,6 @@ services:
       - "${DRIVEARR_PORT:-8098}:8098"
     volumes:
       - ./config:/config
-      - ${MEDIA_PATH:-/path/to/media}:/media
+      - ${MEDIA_PATH:-/media/storage}:/media
     restart: unless-stopped
+
