@@ -204,6 +204,10 @@ export function renderCatalog() {
         const ov = document.createElement("div");
         ov.className = "item-overview";
         ov.textContent = item.overview;
+        ov.title = item.overview;
+        ov.addEventListener("click", () => {
+          ov.classList.toggle("expanded");
+        });
         main.appendChild(ov);
       }
     }
