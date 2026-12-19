@@ -202,7 +202,7 @@
 
           <div class="view-controls">
             <div class="view-toggle" id="local-view-toggle" role="group" aria-label="Local view mode">
-              <button class="view-toggle-btn active" data-view="list" type="button" title="List view" aria-label="List view">
+              <button class="view-toggle-btn" data-view="list" type="button" aria-pressed="false" title="List view" aria-label="List view">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <line x1="8" y1="6" x2="21" y2="6"></line>
                   <line x1="8" y1="12" x2="21" y2="12"></line>
@@ -212,7 +212,7 @@
                   <circle cx="4" cy="18" r="1"></circle>
                 </svg>
               </button>
-              <button class="view-toggle-btn" data-view="grid" type="button" title="Grid view" aria-label="Grid view">
+              <button class="view-toggle-btn active" data-view="grid" type="button" aria-pressed="true" title="Grid view" aria-label="Grid view">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
                   <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
@@ -221,7 +221,7 @@
                 </svg>
               </button>
             </div>
-            <button class="chip active thumb-toggle-btn" id="local-thumbs-toggle" type="button" aria-pressed="true" title="Show or hide poster thumbnails">
+            <button class="chip active thumb-toggle-btn hidden" id="local-thumbs-toggle" type="button" aria-pressed="true" title="Show or hide poster thumbnails">
               Thumbnails
             </button>
             <button class="btn btn-secondary btn-icon-refresh" id="refresh-local-btn" type="button" title="Refresh local library &amp; Cloud status (Shift+Click to re-fetch all metadata)" aria-label="Refresh local library">
@@ -241,7 +241,7 @@
           </label>
         </div>
 
-        <div id="local-list" class="card-list"></div>
+        <div id="local-list" class="card-list grid-view"></div>
       </section>
 
       <!-- Drive Tab -->
@@ -279,7 +279,7 @@
 
           <div class="view-controls">
             <div class="view-toggle" id="catalog-view-toggle" role="group" aria-label="Drive view mode">
-              <button class="view-toggle-btn active" data-view="list" type="button" title="List view" aria-label="List view">
+              <button class="view-toggle-btn" data-view="list" type="button" aria-pressed="false" title="List view" aria-label="List view">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <line x1="8" y1="6" x2="21" y2="6"></line>
                   <line x1="8" y1="12" x2="21" y2="12"></line>
@@ -289,7 +289,7 @@
                   <circle cx="4" cy="18" r="1"></circle>
                 </svg>
               </button>
-              <button class="view-toggle-btn" data-view="grid" type="button" title="Grid view" aria-label="Grid view">
+              <button class="view-toggle-btn active" data-view="grid" type="button" aria-pressed="true" title="Grid view" aria-label="Grid view">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
                   <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
@@ -298,7 +298,7 @@
                 </svg>
               </button>
             </div>
-            <button class="chip active thumb-toggle-btn" id="catalog-thumbs-toggle" type="button" aria-pressed="true" title="Show or hide poster thumbnails">
+            <button class="chip active thumb-toggle-btn hidden" id="catalog-thumbs-toggle" type="button" aria-pressed="true" title="Show or hide poster thumbnails">
               Thumbnails
             </button>
             <button class="btn btn-secondary btn-icon-refresh" id="refresh-catalog-btn" type="button" title="Refresh Cloud catalog (Shift+Click to re-fetch all metadata)" aria-label="Refresh Cloud catalog">
@@ -310,7 +310,7 @@
           </div>
         </div>
 
-        <div id="catalog-list" class="card-list"></div>
+        <div id="catalog-list" class="card-list grid-view"></div>
       </section>
     </main>
   </div>

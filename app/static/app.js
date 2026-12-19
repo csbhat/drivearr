@@ -107,7 +107,7 @@ function setTabViewMode(tabName, nextMode, { render = true } = {}) {
 function syncTabPrefs(tabName) {
   if (tabName === "catalog") {
     const nextSort = loadCatalogPref(SORT_STORAGE_KEYS.catalog, CATALOG_SORT_OPTIONS, "title_asc", state.rcloneRemote);
-    const nextView = loadCatalogPref(VIEW_STORAGE_KEYS.catalogMode, VIEW_MODE_OPTIONS, "list", state.rcloneRemote);
+    const nextView = loadCatalogPref(VIEW_STORAGE_KEYS.catalogMode, VIEW_MODE_OPTIONS, "grid", state.rcloneRemote);
     const nextThumbs = loadCatalogPref(VIEW_STORAGE_KEYS.catalogThumbs, ["on", "off"], "on", state.rcloneRemote) !== "off";
     const changed =
       state.catalogSort !== nextSort ||
@@ -128,7 +128,7 @@ function syncTabPrefs(tabName) {
   }
 
   const nextSort = loadSavedPref(SORT_STORAGE_KEYS.local, LOCAL_SORT_OPTIONS, "title_asc");
-  const nextView = loadSavedPref(VIEW_STORAGE_KEYS.localMode, VIEW_MODE_OPTIONS, "list");
+  const nextView = loadSavedPref(VIEW_STORAGE_KEYS.localMode, VIEW_MODE_OPTIONS, "grid");
   const nextThumbs = loadSavedPref(VIEW_STORAGE_KEYS.localThumbs, ["on", "off"], "on") !== "off";
   const changed =
     state.localSort !== nextSort ||
