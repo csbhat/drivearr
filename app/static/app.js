@@ -40,7 +40,6 @@ import {
   getPreferredJellyfinUrl,
   getRcloneOAuthCommand,
   loadAuthStatus,
-  loadBwLimit,
   loadHealth,
   openSettingsModal,
   recordRemoteSubpath,
@@ -765,18 +764,16 @@ function initEvents() {
 
   const bwSelect = $("#bwlimit-select");
   if (bwSelect) {
-    bwSelect.addEventListener("change", async (e) => {
+    bwSelect.addEventListener("change", (e) => {
       const nextVal = e.target.value;
-      const selLabel = e.target.selectedOptions?.[0]?.textContent || nextVal;
-      try {
-        await api("/api/settings/bwlimit", {
-          method: "POST",
-          body: JSON.stringify({ bwlimit: nextVal }),
-        });
-        toast(`${selLabel} saved for future transfers`);
-      } catch (err) {
-        toast(err.message, "error");
-        await loadBwLimit();
+      const bwInput = $("#settings-bwlimit");
+      const customWrap = $("#settings-bwlimit-custom-wrap");
+      if (nextVal === "custom") {
+        if (customWrap) customWrap.classList.remove("hidden");
+        if (bwInput) bwInput.focus();
+      } else {
+        if (customWrap) customWrap.classList.add("hidden");
+        if (bwInput) bwInput.value = nextVal;
       }
     });
   }
@@ -809,7 +806,6 @@ async function init() {
   scheduleScrollNavUpdate();
   await Promise.all([
     loadAuthStatus(),
-    loadBwLimit(),
     loadHealth(),
     loadRotations(),
     loadCatalog(false),

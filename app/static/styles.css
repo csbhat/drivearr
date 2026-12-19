@@ -386,61 +386,6 @@ h1 {
   background: linear-gradient(90deg, #ef4444, #f87171);
 }
 
-.speed-select-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 7px 0 8px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  color: var(--text-muted);
-  flex-shrink: 0;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.speed-select-wrap:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-hover);
-  color: var(--text);
-}
-
-.speed-select-wrap:focus-within {
-  border-color: var(--accent);
-}
-
-.control-icon {
-  flex-shrink: 0;
-  opacity: 0.78;
-}
-
-.speed-select {
-  background: transparent;
-  border: 0;
-  color: var(--text-muted);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  padding: 0;
-  height: 100%;
-  cursor: pointer;
-}
-
-.speed-select-wrap:hover .speed-select,
-.speed-select:focus {
-  color: var(--text);
-}
-
-.speed-select:focus {
-  outline: none;
-}
-
-.speed-select option {
-  background: var(--bg-elevated);
-  color: var(--text);
-}
-
 .banner {
   display: flex;
   flex-wrap: nowrap;
@@ -722,6 +667,16 @@ h1 {
   border-color: var(--accent);
 }
 
+select.text-input {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+select.text-input option {
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+
 .filter-group {
   display: flex;
   flex-wrap: wrap;
@@ -762,11 +717,6 @@ h1 {
 .sort-select:focus {
   outline: none;
   border-color: var(--accent);
-}
-
-.bwlimit-select {
-  padding: 9px 11px;
-  font-weight: 600;
 }
 
 .btn {

@@ -121,20 +121,24 @@ export async function loadHealth() {
   }
 }
 
+export function syncBwLimitControls(rawValue) {
+  const val = String(rawValue || "off").trim() || "off";
+  const bwSelect = $("#bwlimit-select");
+  const bwInput = $("#settings-bwlimit");
+  const customWrap = $("#settings-bwlimit-custom-wrap");
+  if (bwInput) bwInput.value = val;
+  if (!bwSelect) return;
+  const isPreset =
+    val !== "custom" &&
+    Array.from(bwSelect.options).some((opt) => opt.value === val);
+  bwSelect.value = isPreset ? val : "custom";
+  if (customWrap) customWrap.classList.toggle("hidden", isPreset);
+}
+
 export async function loadBwLimit() {
   try {
     const data = await api("/api/settings/bwlimit");
-    const bwSelect = $("#bwlimit-select");
-    if (!bwSelect) return;
-    const val = data.bwlimit || "off";
-    const hasOption = Array.from(bwSelect.options).some((opt) => opt.value === val);
-    if (!hasOption) {
-      const customOpt = document.createElement("option");
-      customOpt.value = val;
-      customOpt.textContent = `Speed: ${val}`;
-      bwSelect.appendChild(customOpt);
-    }
-    bwSelect.value = val;
+    syncBwLimitControls(data.bwlimit || "off");
   } catch (_) {
     // Protected API handler manages redirects cleanly.
   }
@@ -347,7 +351,7 @@ export async function openSettingsModal(initialTab = "connections") {
     $("#settings-expiry-interval").value = data.expiry_check_interval_minutes ?? 60;
     $("#settings-max-jobs").value = data.max_concurrent_jobs ?? 2;
     $("#settings-catalog-ttl").value = data.catalog_cache_ttl_seconds ?? 600;
-    $("#settings-bwlimit").value = data.rclone_bwlimit || "off";
+    syncBwLimitControls(data.rclone_bwlimit || "off");
 
     $("#settings-webhook-badge").textContent = data.webhook_url_masked ? `(${data.webhook_url_masked})` : "(unset)";
     $("#settings-webhook-url").value = "";
@@ -531,7 +535,10 @@ export async function saveSettings() {
     expiry_check_interval_minutes: Number($("#settings-expiry-interval").value || 60),
     max_concurrent_jobs: Number($("#settings-max-jobs").value || 2),
     catalog_cache_ttl_seconds: Number($("#settings-catalog-ttl").value || 600),
-    rclone_bwlimit: $("#settings-bwlimit").value.trim() || "off",
+    rclone_bwlimit:
+      $("#bwlimit-select") && $("#bwlimit-select").value !== "custom"
+        ? $("#bwlimit-select").value
+        : $("#settings-bwlimit").value.trim() || "off",
     webhook_url: $("#settings-webhook-url").value.trim() || null,
     clear_webhook_url: $("#settings-clear-webhook").checked,
     telegram_bot_token: $("#settings-tg-token").value.trim() || null,

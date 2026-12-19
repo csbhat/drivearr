@@ -46,24 +46,6 @@
         </div>
 
         <div class="topbar-controls">
-          <div class="speed-select-wrap" title="rclone bandwidth limit (--bwlimit) for subsequent transfers">
-            <svg class="control-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 14l4-4"></path>
-              <path d="M3.34 19a10 10 0 1 1 17.32 0"></path>
-            </svg>
-            <select
-              id="bwlimit-select"
-              class="speed-select"
-              aria-label="Transfer speed limit"
-            >
-              <option value="off">Speed: Unlimited</option>
-              <option value="4M">Speed: 4 MB/s</option>
-              <option value="8M">Speed: 8 MB/s</option>
-              <option value="15M">Speed: 15 MB/s</option>
-              <option value="08:00,4M 23:00,off">Speed: Daytime 4M</option>
-            </select>
-          </div>
-
           <button
             class="btn btn-ghost btn-icon"
             id="run-expiry-btn"
@@ -728,9 +710,21 @@
               <input type="number" id="settings-catalog-ttl" class="text-input" min="10" max="86400" />
             </div>
             <div>
-              <label class="field-label" for="settings-bwlimit">rclone Bandwidth Limit</label>
-              <input type="text" id="settings-bwlimit" class="text-input" placeholder="off, 8M, or 08:00,4M 23:00,off" />
+              <label class="field-label" for="bwlimit-select">Transfer Speed Limit</label>
+              <select id="bwlimit-select" class="text-input" aria-label="Transfer speed limit">
+                <option value="off">Unlimited</option>
+                <option value="4M">4 MB/s</option>
+                <option value="8M">8 MB/s</option>
+                <option value="15M">15 MB/s</option>
+                <option value="08:00,4M 23:00,off">Daytime 4M (08:00–23:00)</option>
+                <option value="custom">Custom...</option>
+              </select>
             </div>
+          </div>
+          <div id="settings-bwlimit-custom-wrap" class="hidden">
+            <label class="field-label" for="settings-bwlimit">Custom rclone Bandwidth Limit</label>
+            <input type="text" id="settings-bwlimit" class="text-input" placeholder="off, 8M, 8M:4M, or 08:00,4M 23:00,off" />
+            <p class="settings-hint">Accepts <code>off</code>, a rate like <code>4M</code> or <code>8M:4M</code>, or a timetable like <code>08:00,4M 23:00,off</code>.</p>
           </div>
           <label class="checkbox-row" for="settings-auto-evict">
             <input type="checkbox" id="settings-auto-evict" />
