@@ -5,6 +5,7 @@ compose.override.yml
 config/
 data/
 rclone.conf
+*.bak.*
 *.db
 *.sqlite
 *.sqlite3

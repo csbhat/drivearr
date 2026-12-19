@@ -593,6 +593,62 @@
               <button class="btn btn-secondary btn-sm" id="settings-test-rclone-btn" type="button">Test / List Folders</button>
             </div>
             <div class="settings-rclone-folders hidden" id="settings-rclone-folders"></div>
+            <details class="rclone-cfg-drawer" id="rclone-config-drawer">
+              <summary class="rclone-cfg-summary">
+                <span class="rclone-cfg-caret" aria-hidden="true">&#x25B8;</span>
+                <span>Setup / Update <code>rclone.conf</code></span>
+              </summary>
+              <div class="rclone-cfg-body">
+                <p class="settings-hint rclone-cfg-status" id="rclone-cfg-status-line">Checking rclone.conf status...</p>
+
+                <div class="rclone-cfg-section">
+                  <div class="rclone-cfg-subtitle">Tier 1: Upload or Paste <code>rclone.conf</code></div>
+                  <div class="rclone-cfg-file-row">
+                    <label class="field-label" for="rclone-cfg-file">Load from file (.conf)</label>
+                    <input type="file" id="rclone-cfg-file" class="rclone-cfg-file-input" accept=".conf,.ini,.txt" />
+                  </div>
+                  <label class="field-label" for="rclone-cfg-textarea">Raw INI configuration (max 256 KB)</label>
+                  <textarea
+                    id="rclone-cfg-textarea"
+                    class="text-input rclone-cfg-textarea"
+                    rows="6"
+                    spellcheck="false"
+                    autocomplete="off"
+                    placeholder="[gdrive]&#10;type = drive&#10;token = {...}"
+                  ></textarea>
+                  <div class="settings-inline-row">
+                    <label class="checkbox-row" for="rclone-cfg-backup">
+                      <input type="checkbox" id="rclone-cfg-backup" checked />
+                      <span>Backup existing <code>rclone.conf</code> (0600)</span>
+                    </label>
+                    <button class="btn btn-primary btn-sm" id="rclone-cfg-save-btn" type="button">Save / Upload</button>
+                  </div>
+                  <p class="settings-hint rclone-cfg-feedback hidden" id="rclone-cfg-save-status"></p>
+                </div>
+
+                <div class="rclone-cfg-divider" role="separator"></div>
+
+                <div class="rclone-cfg-section">
+                  <div class="rclone-cfg-subtitle">Tier 2: OAuth Token Helper</div>
+                  <p class="settings-hint">Generate an authorization command to run locally on a machine with a browser, then paste the token into Tier 1 above.</p>
+                  <div class="settings-input-row">
+                    <select id="rclone-oauth-provider" class="sort-select" aria-label="OAuth cloud provider">
+                      <option value="drive">Google Drive (drive)</option>
+                      <option value="onedrive">OneDrive (onedrive)</option>
+                      <option value="dropbox">Dropbox (dropbox)</option>
+                    </select>
+                    <button class="btn btn-secondary btn-sm" id="rclone-oauth-gen-btn" type="button">Generate authorize command</button>
+                  </div>
+                  <div class="rclone-oauth-result hidden" id="rclone-oauth-result">
+                    <div class="settings-cmd-row">
+                      <code class="settings-cmd-code" id="rclone-oauth-cmd"></code>
+                      <button class="btn btn-secondary btn-sm" id="rclone-oauth-copy-btn" type="button">Copy</button>
+                    </div>
+                    <ol class="rclone-oauth-instructions" id="rclone-oauth-instructions"></ol>
+                  </div>
+                </div>
+              </div>
+            </details>
             <p class="settings-hint" id="settings-local-root-note"></p>
           </div>
 

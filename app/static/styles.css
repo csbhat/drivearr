@@ -2756,6 +2756,120 @@ body.has-selection .card-list.grid-view .card-select-wrap {
   color: var(--btn-danger-text);
 }
 
+.rclone-cfg-drawer {
+  margin-top: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-inset);
+}
+
+.rclone-cfg-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+.rclone-cfg-summary::-webkit-details-marker {
+  display: none;
+}
+
+.rclone-cfg-caret {
+  display: inline-block;
+  font-size: 11px;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+
+.rclone-cfg-drawer[open] .rclone-cfg-caret {
+  transform: rotate(90deg);
+}
+
+.rclone-cfg-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 10px 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.rclone-cfg-status {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text);
+}
+
+.rclone-cfg-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rclone-cfg-subtitle {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.rclone-cfg-file-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rclone-cfg-file-input {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.rclone-cfg-textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  resize: vertical;
+  min-height: 110px;
+}
+
+.rclone-cfg-feedback.ok {
+  color: var(--badge-active-text);
+}
+
+.rclone-cfg-feedback.error {
+  color: var(--btn-danger-text);
+}
+
+.rclone-cfg-divider {
+  height: 1px;
+  background: var(--border);
+}
+
+.rclone-oauth-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.rclone-oauth-instructions {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .folder-chip {
   background: var(--bg-chip);
   border: 1px solid var(--border);

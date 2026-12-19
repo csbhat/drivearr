@@ -28,6 +28,8 @@ from .jellyfin_client import JellyfinClient
 from .notifier import is_notification_configured, send_notification
 from .poster_service import PosterService, is_valid_cache_key, validate_artwork_rel
 from .rclone_client import RcloneClient
+from .rclone_config_router import router as rclone_config_router
+from .rclone_config_router import set_config_updated_callback
 from .rotator_service import RotatorService
 from .services.export_service import RemoteVideoMismatchError
 from .services.stream_service import (
@@ -209,6 +211,8 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Drivearr", version="1.0.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+set_config_updated_callback(rclone_client.invalidate_cache)
+app.include_router(rclone_config_router)
 
 
 @app.middleware("http")
