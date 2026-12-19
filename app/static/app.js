@@ -1,7 +1,7 @@
 import { closeActivityDrawer, loadActivity, openActivityDrawer, renderActivity } from "./js/activity.js";
 import { api } from "./js/api.js";
-import { $, copyTextToClipboard, remoteProviderName, scheduleScrollNavUpdate, toast } from "./js/dom.js";
-import { loadCatalog, refreshItemMetadata, renderCatalog } from "./js/drive_tab.js";
+import { $, closeOverflowMenu, copyTextToClipboard, remoteProviderName, scheduleScrollNavUpdate, toast } from "./js/dom.js";
+import { closeStreamPopover, loadCatalog, refreshItemMetadata, renderCatalog } from "./js/drive_tab.js";
 import {
   cancelJob,
   clearSelection,
@@ -50,7 +50,122 @@ import {
   testNotificationFromSettings,
   testRcloneFromSettings,
 } from "./js/settings.js";
-import { SORT_STORAGE_KEYS, THEME_STORAGE_KEY, VIEW_STORAGE_KEYS, loadSavedPref, savePref, saveSort, state, ui } from "./js/state.js";
+import {
+  CATALOG_SORT_OPTIONS,
+  LOCAL_SORT_OPTIONS,
+  SORT_STORAGE_KEYS,
+  THEME_STORAGE_KEY,
+  VIEW_MODE_OPTIONS,
+  VIEW_STORAGE_KEYS,
+  loadCatalogPref,
+  loadSavedPref,
+  saveCatalogPref,
+  savePref,
+  state,
+  ui,
+} from "./js/state.js";
+
+function syncTabViewControls(toggleSel, thumbsSel, mode, showThumbs) {
+  const toggleEl = $(toggleSel);
+  const thumbsBtn = $(thumbsSel);
+  if (toggleEl) {
+    toggleEl.querySelectorAll("[data-view]").forEach((btn) => {
+      const isActive = btn.dataset.view === mode;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+    });
+  }
+  if (thumbsBtn) {
+    const enabled = Boolean(showThumbs);
+    thumbsBtn.classList.toggle("active", enabled);
+    thumbsBtn.setAttribute("aria-pressed", enabled ? "true" : "false");
+    thumbsBtn.classList.toggle("hidden", mode === "grid");
+  }
+}
+
+function setTabViewMode(tabName, nextMode, { render = true } = {}) {
+  const resolved = nextMode === "grid" ? "grid" : "list";
+  if (tabName === "catalog") {
+    const changed = state.catalogViewMode !== resolved;
+    state.catalogViewMode = resolved;
+    saveCatalogPref(VIEW_STORAGE_KEYS.catalogMode, resolved, state.rcloneRemote);
+    syncTabViewControls("#catalog-view-toggle", "#catalog-thumbs-toggle", resolved, state.catalogShowThumbs);
+    if (render && changed) renderCatalog();
+    return;
+  }
+  const changed = state.localViewMode !== resolved;
+  state.localViewMode = resolved;
+  savePref(VIEW_STORAGE_KEYS.localMode, resolved);
+  syncTabViewControls("#local-view-toggle", "#local-thumbs-toggle", resolved, state.localShowThumbs);
+  if (render && changed) renderLocalLibrary();
+}
+
+function syncTabPrefs(tabName) {
+  if (tabName === "catalog") {
+    const nextSort = loadCatalogPref(SORT_STORAGE_KEYS.catalog, CATALOG_SORT_OPTIONS, "title_asc", state.rcloneRemote);
+    const nextView = loadCatalogPref(VIEW_STORAGE_KEYS.catalogMode, VIEW_MODE_OPTIONS, "list", state.rcloneRemote);
+    const nextThumbs = loadCatalogPref(VIEW_STORAGE_KEYS.catalogThumbs, ["on", "off"], "on", state.rcloneRemote) !== "off";
+    const changed =
+      state.catalogSort !== nextSort ||
+      state.catalogViewMode !== nextView ||
+      state.catalogShowThumbs !== nextThumbs;
+
+    state.catalogSort = nextSort;
+    state.catalogViewMode = nextView;
+    state.catalogShowThumbs = nextThumbs;
+
+    const catalogSortEl = $("#catalog-sort");
+    if (catalogSortEl) catalogSortEl.value = nextSort;
+    syncTabViewControls("#catalog-view-toggle", "#catalog-thumbs-toggle", nextView, nextThumbs);
+    if (changed && state.catalogItems.length) {
+      renderCatalog();
+    }
+    return;
+  }
+
+  const nextSort = loadSavedPref(SORT_STORAGE_KEYS.local, LOCAL_SORT_OPTIONS, "title_asc");
+  const nextView = loadSavedPref(VIEW_STORAGE_KEYS.localMode, VIEW_MODE_OPTIONS, "list");
+  const nextThumbs = loadSavedPref(VIEW_STORAGE_KEYS.localThumbs, ["on", "off"], "on") !== "off";
+  const changed =
+    state.localSort !== nextSort ||
+    state.localViewMode !== nextView ||
+    state.localShowThumbs !== nextThumbs;
+
+  state.localSort = nextSort;
+  state.localViewMode = nextView;
+  state.localShowThumbs = nextThumbs;
+
+  const localSortEl = $("#local-sort");
+  if (localSortEl) localSortEl.value = nextSort;
+  syncTabViewControls("#local-view-toggle", "#local-thumbs-toggle", nextView, nextThumbs);
+  if (changed && (state.localItems.length || state.rotationItems.length)) {
+    renderLocalLibrary();
+  }
+}
+
+function syncCatalogPrefs() {
+  syncTabPrefs("catalog");
+}
+
+function isAnyModalOrDrawerOpen() {
+  const overlayIds = [
+    "#export-modal",
+    "#ttl-modal",
+    "#remove-modal",
+    "#expiry-modal",
+    "#settings-modal",
+    "#activity-drawer-backdrop",
+  ];
+  return overlayIds.some((sel) => {
+    const el = $(sel);
+    return Boolean(el && !el.classList.contains("hidden"));
+  });
+}
+
+function closeSettingsModal() {
+  const modal = $("#settings-modal");
+  if (modal) modal.classList.add("hidden");
+}
 
 Object.assign(ui, {
   cancelJob,
@@ -71,7 +186,9 @@ Object.assign(ui, {
   refreshItemMetadata,
   renderLocalLibrary,
   switchTab,
+  syncCatalogPrefs,
   syncPolling,
+  syncTabPrefs,
   togglePin,
   updateBulkBar,
   updateLocalSummaryBar,
@@ -137,7 +254,7 @@ function initEvents() {
   catalogSortEl.value = state.catalogSort;
   catalogSortEl.addEventListener("change", (e) => {
     state.catalogSort = e.target.value;
-    saveSort(SORT_STORAGE_KEYS.catalog, state.catalogSort);
+    saveCatalogPref(SORT_STORAGE_KEYS.catalog, state.catalogSort, state.rcloneRemote);
     renderCatalog();
   });
 
@@ -145,89 +262,66 @@ function initEvents() {
   localSortEl.value = state.localSort;
   localSortEl.addEventListener("change", (e) => {
     state.localSort = e.target.value;
-    saveSort(SORT_STORAGE_KEYS.local, state.localSort);
+    savePref(SORT_STORAGE_KEYS.local, state.localSort);
     renderLocalLibrary();
   });
 
   const wireViewControls = (
+    tabName,
     toggleSel,
     thumbsSel,
-    modeKey,
     thumbsKey,
     getMode,
-    setMode,
     getThumbs,
     setThumbs,
+    saveThumbsPref,
     onRender
   ) => {
     const toggleEl = $(toggleSel);
     const thumbsBtn = $(thumbsSel);
-    const syncThumbsVisibility = () => {
-      if (!thumbsBtn) return;
-      thumbsBtn.classList.toggle("hidden", getMode() === "grid");
-    };
+    syncTabViewControls(toggleSel, thumbsSel, getMode(), getThumbs());
 
     if (toggleEl) {
-      const syncBtns = () => {
-        const cur = getMode();
-        toggleEl.querySelectorAll("[data-view]").forEach((btn) => {
-          const isActive = btn.dataset.view === cur;
-          btn.classList.toggle("active", isActive);
-          btn.setAttribute("aria-pressed", isActive ? "true" : "false");
-        });
-        syncThumbsVisibility();
-      };
-      syncBtns();
       toggleEl.addEventListener("click", (e) => {
         const btn = e.target.closest("[data-view]");
         if (!btn) return;
         const nextMode = btn.dataset.view === "grid" ? "grid" : "list";
         if (nextMode === getMode()) return;
-        setMode(nextMode);
-        savePref(modeKey, nextMode);
-        syncBtns();
-        onRender();
+        setTabViewMode(tabName, nextMode, { render: true });
       });
     }
 
     if (thumbsBtn) {
-      const syncThumbs = () => {
-        const enabled = Boolean(getThumbs());
-        thumbsBtn.classList.toggle("active", enabled);
-        thumbsBtn.setAttribute("aria-pressed", enabled ? "true" : "false");
-      };
-      syncThumbs();
-      syncThumbsVisibility();
       thumbsBtn.addEventListener("click", () => {
         const next = !getThumbs();
         setThumbs(next);
-        savePref(thumbsKey, next ? "on" : "off");
-        syncThumbs();
+        saveThumbsPref(thumbsKey, next ? "on" : "off");
+        syncTabViewControls(toggleSel, thumbsSel, getMode(), next);
         onRender();
       });
     }
   };
 
   wireViewControls(
+    "local",
     "#local-view-toggle",
     "#local-thumbs-toggle",
-    VIEW_STORAGE_KEYS.localMode,
     VIEW_STORAGE_KEYS.localThumbs,
     () => state.localViewMode,
-    (v) => { state.localViewMode = v; },
     () => state.localShowThumbs,
     (v) => { state.localShowThumbs = v; },
+    (k, v) => savePref(k, v),
     renderLocalLibrary
   );
   wireViewControls(
+    "catalog",
     "#catalog-view-toggle",
     "#catalog-thumbs-toggle",
-    VIEW_STORAGE_KEYS.catalogMode,
     VIEW_STORAGE_KEYS.catalogThumbs,
     () => state.catalogViewMode,
-    (v) => { state.catalogViewMode = v; },
     () => state.catalogShowThumbs,
     (v) => { state.catalogShowThumbs = v; },
+    (k, v) => saveCatalogPref(k, v, state.rcloneRemote),
     renderCatalog
   );
 
@@ -472,12 +566,59 @@ function initEvents() {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      if ($("#export-modal") && !$("#export-modal").classList.contains("hidden")) {
+        closeExportModal();
+      }
+      if ($("#ttl-modal") && !$("#ttl-modal").classList.contains("hidden")) {
+        closeTtlModal();
+      }
+      if ($("#remove-modal") && !$("#remove-modal").classList.contains("hidden")) {
+        closeRemoveModal();
+      }
       if ($("#expiry-modal") && !$("#expiry-modal").classList.contains("hidden")) {
         closeExpiryModal();
+      }
+      if ($("#settings-modal") && !$("#settings-modal").classList.contains("hidden")) {
+        closeSettingsModal();
       }
       if ($("#activity-drawer-backdrop") && !$("#activity-drawer-backdrop").classList.contains("hidden")) {
         closeActivityDrawer();
       }
+      closeOverflowMenu();
+      closeStreamPopover();
+
+      const active = document.activeElement;
+      if (active && (active.id === "local-search" || active.id === "catalog-search" || active.id === "activity-search")) {
+        active.blur();
+      }
+      return;
+    }
+
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    const target = e.target;
+    const tag = target && target.tagName ? target.tagName.toLowerCase() : "";
+    const isEditable =
+      tag === "input" ||
+      tag === "textarea" ||
+      tag === "select" ||
+      Boolean(target && target.isContentEditable);
+    if (isEditable || isAnyModalOrDrawerOpen()) return;
+
+    if (e.key === "/") {
+      const searchEl = $(state.activeTab === "catalog" ? "#catalog-search" : "#local-search");
+      if (searchEl) {
+        e.preventDefault();
+        searchEl.focus();
+      }
+      return;
+    }
+
+    const key = e.key.toLowerCase();
+    if (key === "l") {
+      setTabViewMode(state.activeTab, "list", { render: true });
+    } else if (key === "g") {
+      setTabViewMode(state.activeTab, "grid", { render: true });
     }
   });
 
@@ -547,8 +688,8 @@ function initEvents() {
   if (testJfBtn) testJfBtn.addEventListener("click", testJellyfinFromSettings);
   const testNotifBtn = $("#settings-test-notif-btn");
   if (testNotifBtn) testNotifBtn.addEventListener("click", testNotificationFromSettings);
-  $("#settings-modal-close").addEventListener("click", () => $("#settings-modal").classList.add("hidden"));
-  $("#settings-cancel-btn").addEventListener("click", () => $("#settings-modal").classList.add("hidden"));
+  $("#settings-modal-close").addEventListener("click", closeSettingsModal);
+  $("#settings-cancel-btn").addEventListener("click", closeSettingsModal);
   $("#settings-save-btn").addEventListener("click", saveSettings);
 
   $("#scroll-top-btn").addEventListener("click", () => {

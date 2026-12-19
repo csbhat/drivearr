@@ -1158,7 +1158,7 @@ h1 {
 
 .card-list.grid-view {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(182px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
   gap: 18px;
   align-items: stretch;
 }
@@ -1355,6 +1355,8 @@ body.has-selection .card-list.grid-view .card-select-wrap {
   padding: 0 12px 12px;
   gap: 6px;
   margin-top: auto;
+  margin-left: 0;
+  width: 100%;
 }
 
 .card-list.grid-view .item-actions .btn:not(.btn-overflow) {
@@ -2182,13 +2184,20 @@ body.has-selection .card-list.grid-view .card-select-wrap {
 }
 
 .export-compare-meta {
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 1.35;
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.export-similar-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-muted);
 }
 
 .export-replace-select {

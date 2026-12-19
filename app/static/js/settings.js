@@ -59,6 +59,7 @@ export async function loadHealth() {
       warning.classList.remove("hidden");
     }
 
+    const prevRemote = state.rcloneRemote;
     state.rcloneRemote = data.rclone_remote || "";
     state.remoteProvider = data.remote_provider || "Cloud";
     state.remoteProviderShort = data.remote_provider_short || "Cloud";
@@ -66,6 +67,9 @@ export async function loadHealth() {
     state.jellyfinPublicUrl = data.jellyfin_public_url || "";
     state.jellyfinServerId = (data.jellyfin && data.jellyfin.server_id) || "";
     applyRemoteProviderLabels();
+    if (ui.syncCatalogPrefs && prevRemote !== state.rcloneRemote) {
+      ui.syncCatalogPrefs();
+    }
     const logoutBtn = $("#logout-btn");
     if (logoutBtn) {
       logoutBtn.classList.toggle("hidden", !data.auth_enabled);

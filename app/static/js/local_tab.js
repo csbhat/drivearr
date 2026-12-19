@@ -264,6 +264,9 @@ export function renderLocalLibrary() {
           item.drive_status === "on_drive_similar"
         );
       }
+      if (state.localStatus === "similar_match") {
+        return !rot && item.drive_status === "on_drive_similar";
+      }
       return item.drive_status === state.localStatus;
     }),
     state.localSort
@@ -986,5 +989,8 @@ export function switchTab(tabName) {
   document.querySelectorAll(".tab-panel").forEach((el) => {
     el.classList.toggle("active", el.id === `tab-${tabName}`);
   });
+  if (ui.syncTabPrefs) {
+    ui.syncTabPrefs(tabName);
+  }
   scheduleScrollNavUpdate();
 }

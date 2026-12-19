@@ -13,6 +13,29 @@ import {
 } from "./dom.js";
 import { state, ui } from "./state.js";
 
+const SIMILAR_MATCH_HINT = "Matched by title/year — not yet linked in Drivearr.";
+
+function syncSimilarMatchHint(container, show, insertAfterEl = null) {
+  if (!container) return;
+  let hint = Array.from(container.children).find((el) => el.classList.contains("export-similar-hint")) || null;
+  if (!show) {
+    if (hint) hint.classList.add("hidden");
+    return;
+  }
+  if (!hint) {
+    hint = document.createElement("p");
+    hint.className = "export-similar-hint";
+    hint.textContent = SIMILAR_MATCH_HINT;
+    if (insertAfterEl && insertAfterEl.parentNode === container) {
+      insertAfterEl.insertAdjacentElement("afterend", hint);
+    } else {
+      container.appendChild(hint);
+    }
+  }
+  hint.textContent = SIMILAR_MATCH_HINT;
+  hint.classList.remove("hidden");
+}
+
 export function openTtlModal(target) {
   state.ttlTarget = target;
   state.ttlMode = "30";
@@ -25,9 +48,15 @@ export function openTtlModal(target) {
   $("#ttl-confirm-btn").textContent = isAdopt ? "Add to Rotation" : "Start Import";
   $("#ttl-subject").textContent = target.item.display_title;
   const sizeHint = target.item.size_bytes > 0 ? ` (${formatBytes(target.item.size_bytes)})` : "";
-  $("#ttl-subpath").textContent = isAdopt
+  const subpathEl = $("#ttl-subpath");
+  subpathEl.textContent = isAdopt
     ? `Local: ${target.localFolderName} ↔ ${providerShort}: ${target.item.remote_path}${sizeHint}`
     : `${target.item.remote_path}${sizeHint}`;
+  syncSimilarMatchHint(
+    subpathEl.parentNode,
+    isAdopt && target.item.local_status === "unmanaged_similar",
+    subpathEl
+  );
 
   const defaultDate = new Date(Date.now() + 30 * 86400 * 1000).toISOString().slice(0, 10);
   $("#custom-date-input").value = defaultDate;
@@ -361,7 +390,11 @@ export function openBulkExportModal(selected) {
     warn.classList.add("hidden");
   }
   const matchesBox = $("#export-matches-box");
-  if (matchesBox) matchesBox.classList.add("hidden");
+  if (matchesBox) {
+    matchesBox.classList.add("hidden");
+    syncSimilarMatchHint(matchesBox, false);
+    if (matchesBox.parentNode) syncSimilarMatchHint(matchesBox.parentNode, false);
+  }
   const disclosure = $("#export-advanced-disclosure");
   if (disclosure) {
     disclosure.open = false;
@@ -573,6 +606,20 @@ export function updateExportModalModeUI() {
 
   if (isSingle) {
     renderExportComparison(item);
+    const selectedFolder = getSelectedExportMatchFolder(item);
+    const remoteMatch = matches.find((m) => m.folder_name === selectedFolder) || matches[0] || null;
+    const isSimilar =
+      item.drive_status === "on_drive_similar" || Boolean(remoteMatch && remoteMatch.match_type === "similar");
+    const matchesBox = $("#export-matches-box");
+    const compareGrid = $("#export-compare-grid");
+    const modalBody = matchesBox ? matchesBox.parentNode : null;
+    if (hasMatches && matchesBox) {
+      if (modalBody) syncSimilarMatchHint(modalBody, false);
+      syncSimilarMatchHint(matchesBox, isSimilar, compareGrid);
+    } else {
+      if (matchesBox) syncSimilarMatchHint(matchesBox, false);
+      syncSimilarMatchHint(modalBody, isSimilar, matchesBox);
+    }
     const subEl = $("#export-modal-subtitle");
     if (subEl) {
       subEl.textContent = hasMatches ? `Backed up on ${providerFull}` : `Export to ${providerFull}`;
