@@ -176,9 +176,11 @@ export function makeLinkButton(label, cls, href, titleText = "") {
 
 export function buildJellyfinItemUrl(itemId) {
   if (!itemId) return null;
-  const rawPub = String(state.jellyfinPublicUrl || "").trim().replace(/\/+$/, "");
-  const safePub = /^https?:\/\//i.test(rawPub) ? rawPub : "";
-  const base = safePub || `${window.location.protocol}//${window.location.hostname}:8096`;
+  const preferred = ui.getPreferredJellyfinUrl
+    ? ui.getPreferredJellyfinUrl()
+    : String(state.jellyfinPublicUrl || "").trim().replace(/\/+$/, "");
+  const safeBase = /^https?:\/\//i.test(preferred) ? preferred : "";
+  const base = safeBase || `${window.location.protocol}//${window.location.hostname}:8096`;
   let url = `${base}/web/index.html#!/details?id=${encodeURIComponent(String(itemId))}`;
   if (state.jellyfinServerId) {
     url += `&serverId=${encodeURIComponent(String(state.jellyfinServerId))}`;

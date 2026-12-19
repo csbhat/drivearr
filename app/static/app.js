@@ -37,12 +37,12 @@ import {
   updateExportModalModeUI,
 } from "./js/modals.js";
 import {
+  getPreferredJellyfinUrl,
   getRcloneOAuthCommand,
   loadAuthStatus,
   loadBwLimit,
   loadHealth,
   openSettingsModal,
-  parseJellyfinPublicUrl,
   recordRemoteSubpath,
   refreshRcloneConfigDrawer,
   saveRcloneConfigText,
@@ -174,6 +174,7 @@ function closeSettingsModal() {
 Object.assign(ui, {
   cancelJob,
   clearSelection,
+  getPreferredJellyfinUrl,
   loadActivity,
   loadCatalog,
   loadHealth,
@@ -188,6 +189,7 @@ Object.assign(ui, {
   patchExportDom,
   patchJobDom,
   refreshItemMetadata,
+  renderCatalog,
   renderLocalLibrary,
   switchTab,
   syncCatalogPrefs,
@@ -652,17 +654,6 @@ function initEvents() {
 
   const settingsBtn = $("#settings-btn");
   if (settingsBtn) settingsBtn.addEventListener("click", () => openSettingsModal("storage"));
-  const jfPill = $("#jellyfin-pill");
-  if (jfPill) {
-    jfPill.addEventListener("click", () => {
-      const publicInfo = state.jellyfinConnected ? parseJellyfinPublicUrl(state.jellyfinPublicUrl) : null;
-      if (publicInfo) {
-        window.open(publicInfo.url, "_blank", "noopener,noreferrer");
-      } else {
-        openSettingsModal("connections");
-      }
-    });
-  }
   $("#banner-config-btn").addEventListener("click", () => openSettingsModal("connections"));
   const bannerDismissBtn = $("#banner-dismiss-btn");
   if (bannerDismissBtn) {

@@ -313,7 +313,7 @@ export function renderLocalLibrary() {
 
     const watchId = !item._fromRotationOnly ? (item.jellyfin_item_id || (rot && rot.jellyfin_item_id)) : null;
     const watchUrl = watchId ? buildJellyfinItemUrl(watchId) : null;
-    appendTitleAndYear(titleRow, item.display_title, item.production_year, watchUrl, {
+    appendTitleAndYear(titleRow, item.display_title, item.production_year, isGrid ? watchUrl : null, {
       includeYear: !isGrid,
     });
 

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import re
@@ -273,6 +274,7 @@ class SettingsUpdateRequest(BaseModel):
     rclone_remote_subpaths: dict[str, str] | None = None
     jellyfin_url: str | None = None
     jellyfin_public_url: str | None = None
+    jellyfin_lan_url: str | None = None
     jellyfin_library_root: str | None = None
     jellyfin_user_id: str | None = None
     jellyfin_api_key: str | None = None
@@ -322,6 +324,70 @@ _BW_TIMETABLE_SEG_RE = re.compile(
     r"^(?:[01]\d|2[0-3]):[0-5]\d,(?:off|\d+(?:\.\d+)?[bkmgpt](?:i?b)?(?::\d+(?:\.\d+)?[bkmgpt](?:i?b)?)?)$",
     re.IGNORECASE,
 )
+
+
+_LAN_IPV4_NETWORKS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("127.0.0.0/8"),
+)
+
+
+def _sanitize_public_jellyfin_url(raw: str) -> str:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return ""
+    parsed = urlsplit(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"} or not parsed.hostname:
+        return ""
+    host = parsed.hostname.strip()
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        host_part = f"[{ip_obj}]" if isinstance(ip_obj, ipaddress.IPv6Address) else str(ip_obj)
+    except ValueError:
+        host_part = host
+    try:
+        port = parsed.port
+    except ValueError:
+        return ""
+    netloc = f"{host_part}:{port}" if port is not None else host_part
+    path = parsed.path.rstrip("/")
+    return f"{scheme}://{netloc}{path}"
+
+
+def _is_browser_reachable_lan_url(raw: str) -> bool:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return False
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        return False
+    host = parsed.hostname.strip().lower().rstrip(".")
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if ip.is_unspecified:
+        return False
+    if isinstance(ip, ipaddress.IPv4Address):
+        return any(ip in net for net in _LAN_IPV4_NETWORKS)
+    return ip.is_loopback or ip.is_link_local or ip.is_private
+
+
+def _resolve_jellyfin_lan_url() -> str:
+    explicit = _sanitize_public_jellyfin_url(settings.jellyfin_lan_url)
+    if explicit:
+        return explicit
+    if _is_browser_reachable_lan_url(settings.jellyfin_url):
+        return _sanitize_public_jellyfin_url(settings.jellyfin_url)
+    return ""
 
 
 def _validate_http_url(raw: str, field_name: str, *, strip_trailing_slash: bool = True) -> str:
@@ -483,6 +549,7 @@ async def get_health(deep: bool = Query(default=False)) -> dict:
         "rclone_configured": bool(settings.rclone_remote and rclone_cfg_exists),
         "local_library_root": str(library_path),
         "jellyfin_public_url": settings.jellyfin_public_url,
+        "jellyfin_lan_url": _resolve_jellyfin_lan_url(),
         "jellyfin_library_root": settings.jellyfin_library_root,
         "leaving_soon_collection": settings.leaving_soon_collection,
         "leaving_soon_days": settings.leaving_soon_days,
@@ -1088,6 +1155,7 @@ async def get_settings() -> dict:
         "local_library_root": str(settings.local_library_root),
         "jellyfin_url": settings.jellyfin_url,
         "jellyfin_public_url": settings.jellyfin_public_url,
+        "jellyfin_lan_url": settings.jellyfin_lan_url,
         "jellyfin_library_root": settings.jellyfin_library_root,
         "jellyfin_user_id": settings.jellyfin_user_id,
         "jellyfin_api_key_masked": _mask_secret(jf_key),
@@ -1151,6 +1219,9 @@ async def update_settings(payload: SettingsUpdateRequest, request: Request) -> R
 
     if payload.jellyfin_public_url is not None:
         updates["jellyfin_public_url"] = _validate_http_url(payload.jellyfin_public_url, "jellyfin_public_url")
+
+    if payload.jellyfin_lan_url is not None:
+        updates["jellyfin_lan_url"] = _validate_http_url(payload.jellyfin_lan_url, "jellyfin_lan_url")
 
     if payload.jellyfin_library_root is not None:
         cleaned_jroot = payload.jellyfin_library_root.strip().rstrip("/") or "/media"

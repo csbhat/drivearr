@@ -1936,6 +1936,7 @@ def test_settings_neutral_defaults_and_precedence(tmp_path: Path, monkeypatch) -
         "RCLONE_REMOTE",
         "JELLYFIN_URL",
         "JELLYFIN_PUBLIC_URL",
+        "JELLYFIN_LAN_URL",
         "JELLYFIN_LIBRARY_ROOT",
         "LOCAL_LIBRARY_ROOT",
     ):
@@ -1946,6 +1947,7 @@ def test_settings_neutral_defaults_and_precedence(tmp_path: Path, monkeypatch) -
     assert s.rclone_remote == ""
     assert s.jellyfin_url == ""
     assert s.jellyfin_public_url == ""
+    assert s.jellyfin_lan_url == ""
     assert s.jellyfin_library_root == "/media"
     assert s.local_library_root == Path("/media")
 
@@ -2201,6 +2203,124 @@ def test_link_delete_remote_video_mismatch_confirmation_and_zero_video_guard(tmp
             assert res_zero.status_code == 400
             assert "no non-empty video files" in res_zero.json()["detail"].lower()
             assert (movie_empty / "NoRemoteVideo.mkv").is_file()
+    finally:
+        main_mod.settings.bind_db(None)
+        test_db.close()
+
+
+def test_health_jellyfin_lan_url_exposure_and_settings(tmp_path: Path, monkeypatch) -> None:
+    cfg_dir = tmp_path / "config"
+    media_dir = tmp_path / "media"
+    cfg_dir.mkdir(parents=True)
+    (media_dir / "movies").mkdir(parents=True)
+    (media_dir / "tv").mkdir(parents=True)
+
+    monkeypatch.setenv("CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("DB_PATH", str(cfg_dir / "drivearr.db"))
+    monkeypatch.setenv("POSTER_CACHE_DIR", str(cfg_dir / "posters"))
+    monkeypatch.setenv("LOCAL_LIBRARY_ROOT", str(media_dir))
+    monkeypatch.setenv("RCLONE_REMOTE", "")
+    monkeypatch.setenv("ADMIN_PASSWORD", "")
+    monkeypatch.delenv("JELLYFIN_LAN_URL", raising=False)
+    monkeypatch.delenv("JELLYFIN_PUBLIC_URL", raising=False)
+    monkeypatch.delenv("JELLYFIN_URL", raising=False)
+
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    import app.main as main_mod
+
+    main_mod.settings.reload_env()
+    test_db = Database(cfg_dir / "drivearr.db")
+    monkeypatch.setattr(main_mod, "scheduler", AsyncIOScheduler(timezone="UTC"))
+    main_mod.settings.bind_db(test_db)
+    main_mod.db = test_db
+    main_mod.jellyfin_client.db = test_db
+    main_mod.rclone_client.db = test_db
+    main_mod.poster_service.db = test_db
+    main_mod.rotator.db = test_db
+
+    async def fake_jf_test(*args, **kwargs):
+        return {"url": main_mod.settings.jellyfin_url, "configured": True, "reachable": True, "authenticated": True}
+
+    monkeypatch.setattr(main_mod.jellyfin_client, "test_connection", fake_jf_test)
+
+    try:
+        with TestClient(main_mod.app) as client:
+            # 1. Browser-reachable private/LAN/Tailscale/.local/localhost URLs are exposed cleanly
+            exposed_cases = [
+                ("http://192.168.1.35:8096/", "http://192.168.1.35:8096"),
+                ("http://192.168.1.35:8096/jellyfin/?api_key=secret#frag", "http://192.168.1.35:8096/jellyfin"),
+                ("http://user:pass@10.0.0.15:8096/", "http://10.0.0.15:8096"),
+                ("http://172.16.0.10:8096", "http://172.16.0.10:8096"),
+                ("http://172.31.255.254:8096/", "http://172.31.255.254:8096"),
+                ("http://100.64.1.2:8096", "http://100.64.1.2:8096"),
+                ("http://100.127.99.5:8096/", "http://100.127.99.5:8096"),
+                ("http://media-box.local:8096/", "http://media-box.local:8096"),
+                ("http://localhost:8096/", "http://localhost:8096"),
+                ("http://127.0.0.1:8096/", "http://127.0.0.1:8096"),
+                ("http://[::1]:8096/", "http://[::1]:8096"),
+                ("http://[fd7a:115c:a1e0::1]:8096/", "http://[fd7a:115c:a1e0::1]:8096"),
+            ]
+            for raw_url, expected in exposed_cases:
+                res = client.post("/api/settings", json={"jellyfin_url": raw_url, "jellyfin_lan_url": ""})
+                assert res.status_code == 200
+                h = client.get("/api/health").json()
+                assert h["jellyfin_lan_url"] == expected, f"Expected {expected} for {raw_url}, got {h['jellyfin_lan_url']}"
+
+            # 2. Docker-internal hostnames, public domains, and non-private IPs are NOT exposed
+            hidden_cases = [
+                "http://jellyfin:8096",
+                "http://jellyfin-12:8096/",
+                "https://media.chitt.uk",
+                "http://172.15.0.1:8096",
+                "http://172.32.0.1:8096",
+                "http://100.63.255.254:8096",
+                "http://100.128.0.1:8096",
+                "http://0.0.0.0:8096",
+            ]
+            for raw_url in hidden_cases:
+                res = client.post("/api/settings", json={"jellyfin_url": raw_url, "jellyfin_lan_url": ""})
+                assert res.status_code == 200
+                h = client.get("/api/health").json()
+                assert h["jellyfin_lan_url"] == "", f"Expected hidden LAN URL for {raw_url}, got {h['jellyfin_lan_url']}"
+
+            # 3. Invalid jellyfin_lan_url rejected
+            for bad_url in ("javascript:alert(1)", "ftp://192.168.1.35:8096", "192.168.1.35:8096"):
+                res_bad = client.post("/api/settings", json={"jellyfin_lan_url": bad_url})
+                assert res_bad.status_code == 400
+                assert "jellyfin_lan_url" in res_bad.json()["detail"]
+
+            # 4. Explicit jellyfin_lan_url supplements Docker-internal jellyfin_url
+            res_exp = client.post(
+                "/api/settings",
+                json={
+                    "jellyfin_url": "http://jellyfin:8096",
+                    "jellyfin_public_url": "https://media.chitt.uk/",
+                    "jellyfin_lan_url": "http://192.168.1.35:8096/?api_key=leak",
+                },
+            )
+            assert res_exp.status_code == 200
+            h_exp = client.get("/api/health").json()
+            assert h_exp["jellyfin_lan_url"] == "http://192.168.1.35:8096"
+            assert h_exp["jellyfin_public_url"] == "https://media.chitt.uk"
+            s_exp = client.get("/api/settings").json()
+            assert s_exp["jellyfin_url"] == "http://jellyfin:8096"
+            assert s_exp["jellyfin_lan_url"] == "http://192.168.1.35:8096/?api_key=leak"
+
+            # 5. Explicit JELLYFIN_LAN_URL env var works when DB setting is not present
+            test_db.close()
+            test_db2 = Database(cfg_dir / "env-lan.db")
+            monkeypatch.setenv("JELLYFIN_URL", "http://jellyfin:8096")
+            monkeypatch.setenv("JELLYFIN_LAN_URL", "http://192.168.1.35:8096/")
+            main_mod.settings.reload_env()
+            main_mod.settings.bind_db(test_db2)
+            main_mod.db = test_db2
+            main_mod.jellyfin_client.db = test_db2
+            main_mod.rclone_client.db = test_db2
+            main_mod.poster_service.db = test_db2
+            main_mod.rotator.db = test_db2
+            test_db = test_db2
+            assert client.get("/api/health").json()["jellyfin_lan_url"] == "http://192.168.1.35:8096"
     finally:
         main_mod.settings.bind_db(None)
         test_db.close()

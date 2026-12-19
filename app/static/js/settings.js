@@ -16,6 +16,41 @@ export function parseJellyfinPublicUrl(rawUrl) {
   }
 }
 
+export function isLocalOrLanHostname(hostname) {
+  const raw = String(hostname || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+  if (!raw) return false;
+  if (raw === "localhost" || raw === "::1" || raw.endsWith(".local")) return true;
+  if (raw.includes(":")) {
+    return /^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/i.test(raw);
+  }
+  const parts = raw.split(".");
+  if (parts.length !== 4) return false;
+  const octets = parts.map((p) => (/^\d+$/.test(p) ? Number(p) : -1));
+  if (octets.some((n) => n < 0 || n > 255)) return false;
+  const [a, b] = octets;
+  if (a === 10 || a === 127) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+export function getPreferredJellyfinUrl(hostname = window.location.hostname) {
+  const lanInfo = parseJellyfinPublicUrl(state.jellyfinLanUrl);
+  const pubInfo = parseJellyfinPublicUrl(state.jellyfinPublicUrl);
+  if (isLocalOrLanHostname(hostname) && lanInfo) {
+    return lanInfo.url;
+  }
+  if (pubInfo) {
+    return pubInfo.url;
+  }
+  return lanInfo ? lanInfo.url : "";
+}
+
 export async function loadHealth() {
   try {
     const data = await api("/api/health?deep=true");
@@ -48,36 +83,20 @@ export async function loadHealth() {
     diskPill.title = diskTitleParts.filter(Boolean).join(" · ");
     $("#disk-bar-fill").style.width = `${pct}%`;
 
+    const prevPreferredUrl = getPreferredJellyfinUrl();
     state.jellyfinPublicUrl = data.jellyfin_public_url || "";
+    state.jellyfinLanUrl = data.jellyfin_lan_url || "";
     state.jellyfinServerId = (data.jellyfin && data.jellyfin.server_id) || "";
     state.jellyfinConnected = Boolean(data.jellyfin && data.jellyfin.authenticated);
-    const jfPublicInfo = parseJellyfinPublicUrl(state.jellyfinPublicUrl);
+    const nextPreferredUrl = getPreferredJellyfinUrl();
 
-    const jfPill = $("#jellyfin-pill");
     const warning = $("#jellyfin-warning");
-    jfPill.classList.remove("ok", "warn");
-    if (state.jellyfinConnected) {
-      jfPill.classList.add("ok");
-      const serverName = String(data.jellyfin.server_name || "").trim();
-      $("#jellyfin-label").textContent =
-        !serverName || serverName.toLowerCase() === "jellyfin"
-          ? "Jellyfin"
-          : `Jellyfin (${serverName})`;
-      jfPill.title = jfPublicInfo
-        ? `Jellyfin connected · Open ${jfPublicInfo.host}`
-        : "Jellyfin connected · Configure public URL";
-      warning.classList.add("hidden");
-    } else if (data.jellyfin.authenticated === null && data.jellyfin.configured) {
-      $("#jellyfin-label").textContent = "Jellyfin";
-      jfPill.title = "Jellyfin disconnected · Click to configure";
-      warning.classList.add("hidden");
-    } else {
-      jfPill.classList.add("warn");
-      $("#jellyfin-label").textContent = data.jellyfin.configured ? "Jellyfin Auth Error" : "Jellyfin Setup";
-      jfPill.title = data.jellyfin.configured
-        ? "Jellyfin disconnected · Click to configure"
-        : "Jellyfin not configured · Click to set up";
-      warning.classList.remove("hidden");
+    if (warning) {
+      if (state.jellyfinConnected || (data.jellyfin.authenticated === null && data.jellyfin.configured)) {
+        warning.classList.add("hidden");
+      } else {
+        warning.classList.remove("hidden");
+      }
     }
 
     const prevRemote = state.rcloneRemote;
@@ -88,6 +107,10 @@ export async function loadHealth() {
     applyRemoteProviderLabels();
     if (ui.syncCatalogPrefs && prevRemote !== state.rcloneRemote) {
       ui.syncCatalogPrefs();
+    }
+    if (prevPreferredUrl !== nextPreferredUrl) {
+      if (state.localItems.length && ui.renderLocalLibrary) ui.renderLocalLibrary();
+      if (state.catalogItems.length && ui.renderCatalog) ui.renderCatalog();
     }
     const logoutBtn = $("#logout-btn");
     if (logoutBtn) {

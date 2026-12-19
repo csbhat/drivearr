@@ -106,7 +106,7 @@ export function renderCatalog() {
       : null;
     const watchUrl = watchId ? buildJellyfinItemUrl(watchId) : null;
 
-    appendTitleAndYear(titleRow, item.display_title, item.production_year, watchUrl, {
+    appendTitleAndYear(titleRow, item.display_title, item.production_year, isGrid ? watchUrl : null, {
       includeYear: !isGrid,
     });
 

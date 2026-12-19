@@ -71,6 +71,7 @@ export const state = {
   remoteProviderShort: "Cloud",
   rcloneConfigured: false,
   jellyfinPublicUrl: "",
+  jellyfinLanUrl: "",
   jellyfinServerId: "",
   jellyfinConnected: false,
   catalogType: "all",
