@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Drivearr</title>
+  <meta name="description" content="Self-hosted media rotation manager for Jellyfin and rclone remotes, migrated to Node.js and Express." />
+  <meta property="og:title" content="Drivearr" />
+  <meta property="og:description" content="Self-hosted media rotation manager for Jellyfin and rclone remotes, migrated to Node.js and Express." />
   <script>
     (function () {
       try {
@@ -155,12 +158,14 @@
       </div>
     </header>
 
-    <div class="banner hidden" id="jellyfin-warning">
-      <div>
-        <strong>Jellyfin API key not configured.</strong>
-        Imports and rotation work normally, but <em>Leaving Soon</em> collection sync and instant library refreshes require an API key from Jellyfin Dashboard &rarr; Administration &rarr; API Keys.
+    <div class="banner hidden" id="jellyfin-warning" role="status">
+      <div class="banner-text">
+        <strong>Jellyfin API key not configured</strong> — Leaving Soon sync and instant library refreshes are disabled.
       </div>
-      <button class="btn btn-primary btn-sm" id="banner-config-btn" type="button">Set API Key</button>
+      <div class="banner-actions">
+        <button class="btn btn-primary btn-sm banner-cta" id="banner-config-btn" type="button">Set API Key</button>
+        <button class="banner-dismiss" id="banner-dismiss-btn" type="button" title="Dismiss for this session" aria-label="Dismiss Jellyfin notice">&times;</button>
+      </div>
     </div>
 
     <main>

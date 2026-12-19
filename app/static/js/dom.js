@@ -38,8 +38,8 @@ export function applyRemoteProviderLabels() {
   const renameOpt = document.querySelector('#activity-type-filter option[value="rename"]');
   if (renameOpt) renameOpt.textContent = `${short} Rename`;
 
-  const exportReplaceLabel = $("#export-mode-replace-label");
-  if (exportReplaceLabel) exportReplaceLabel.textContent = `Replace existing ${full} folder`;
+  const exportReplaceBtn = $("#export-mode-replace-btn");
+  if (exportReplaceBtn) exportReplaceBtn.title = `Replace existing ${full} folder`;
 }
 
 export function formatBytes(bytes) {

@@ -509,6 +509,18 @@ function initEvents() {
   if (settingsBtn) settingsBtn.addEventListener("click", () => openSettingsModal("connections"));
   $("#jellyfin-pill").addEventListener("click", () => openSettingsModal("connections"));
   $("#banner-config-btn").addEventListener("click", () => openSettingsModal("connections"));
+  const bannerDismissBtn = $("#banner-dismiss-btn");
+  if (bannerDismissBtn) {
+    bannerDismissBtn.addEventListener("click", () => {
+      try {
+        sessionStorage.setItem("drivearr_jf_banner_dismissed", "1");
+      } catch (_) {
+        // Ignore restricted storage environments.
+      }
+      const warning = $("#jellyfin-warning");
+      if (warning) warning.classList.add("hidden");
+    });
+  }
   document.querySelectorAll(".settings-tab").forEach((el) => {
     el.addEventListener("click", () => switchSettingsTab(el.dataset.settingsTab));
   });
